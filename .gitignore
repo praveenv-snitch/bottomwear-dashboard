@@ -2,3 +2,6 @@ snowflake_config.json
 *.pyc
 __pycache__/
 .DS_Store
+server.py
+*.prev
+past data/
