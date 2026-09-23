@@ -210,6 +210,21 @@ function num(v) {
     return Number.isFinite(n) ? n : null;
 }
 
+// CAT_MIX (and other ideal-table fields like MOC/DEPTH) is a store-level constant repeated
+// identically on every fit row -- but a store can have SOME fits with no ideal-table match
+// (a genuine fit-level gap) while still having real coverage on others. Reading fits[0]
+// blindly misreads a store as "missing Cat Mix" whenever its first fit happens to be one of
+// the unmatched ones (found 2026-09-24: 4 trousers stores where fits[0] is LOOSE FIT, which
+// has no ideal-table row there, even though the store's other fits show a real Cat Mix).
+// This finds the first fit that actually has the value, not just the first fit in the array.
+function firstFitValue(fits, field) {
+    for (const f of (fits || [])) {
+        const v = num(f ? f[field] : null);
+        if (v !== null) return v;
+    }
+    return null;
+}
+
 // Sums `key` across items. Returns null if ANY contributor is missing, because a
 // partial sum silently understates the total.
 function sumField(items, key) {
@@ -753,8 +768,7 @@ function renderPanelO(filteredStores) {
             // missing CAT MIX with 0.0). The old '|| 0.25' turned both an absent value AND
             // a real zero into a fabricated 25%, inflating displayed base stock. A store
             // with no usable catMix is now excluded from the total and counted instead.
-            const firstFit = store.fits[0];
-            const catMix = num(firstFit ? firstFit.catMix : null);
+            const catMix = firstFitValue(store.fits, 'catMix');
             if (catMix === null) {
                 storesMissingCatMix += 1;
             } else {
@@ -1187,7 +1201,7 @@ function computeStoreMetrics(store) {
         atStore:        sumField(fits, 'atStore'),
         replenishment:  sumField(fits, 'replenishment'),
         fresh:          sumField(fits, 'fresh'),
-        catMix:         num(fits[0] ? fits[0].catMix : null),
+        catMix:         firstFitValue(fits, 'catMix'),
         moc:            num(store.moc),
         // Store-level target from the ideal table's own DEPTH column -- the same value on
         // every fit row for this store (see server_build.py's DEPTH_MAP), so read once here
@@ -1261,7 +1275,7 @@ function computeFitMetrics(fit, store) {
     // gap by the category's base stock, not the fit's own slice of it. Signed -- an
     // oversupplied fit shows a real negative, matching the Gap (Fit) KPI's sub-line, which
     // clamps only when summing, not here.
-    const storeCatMix = num(store.fits && store.fits[0] ? store.fits[0].catMix : null);
+    const storeCatMix = firstFitValue(store.fits, 'catMix');
     m.deltaUnits = (m.delta === null || storeCatMix === null)
         ? null : Math.round((m.delta / 100) * storeCatMix * (num(store.storeTotalBaseStock) || 0));
     return m;
