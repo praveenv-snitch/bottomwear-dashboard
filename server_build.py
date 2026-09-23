@@ -186,8 +186,15 @@ def _guard(expr: str, condition: str) -> str:
 
 
 def fit_totals_metrics(spec: "CategorySpec") -> str:
-    """Every per store-fit aggregate, generated once per metric instead of hand-pasted."""
-    excl = sku_exclusion_clause("OM", spec.exclude_marketplace)
+    """Every per store-fit aggregate, generated once per metric instead of hand-pasted.
+
+    Plus-size and marketplace SKUs are excluded here unconditionally, for both categories --
+    every fit/category-scoped metric this builder emits is fit-level (numerator AND
+    denominator category-scoped), so both sides must exclude them. `spec.exclude_marketplace`
+    is deliberately NOT read here any more: it still exists on CategorySpec purely for
+    build_warehouse_query's own, unrelated Warehouse Totals panel filter.
+    """
+    excl = sku_exclusion_clause("OM", include_marketplace=True)
     not_excluded = f"NOT ({excl})"
 
     fs_jit = full_size_predicate("OM", include_jit=True)
@@ -199,9 +206,8 @@ def fit_totals_metrics(spec: "CategorySpec") -> str:
 
     for window in SALES_WINDOWS:
         lines.append(
-            f"SUM(COALESCE(OM.SALES_LAST_{window}_DAYS,0)) AS FIT_SALES_{window}D"
+            f"SUM({_guard(f'COALESCE(OM.SALES_LAST_{window}_DAYS,0)', not_excluded)}) AS FIT_SALES_{window}D"
         )
-    lines.append("SUM(COALESCE(OM.INVENTORY,0)+COALESCE(OM.JIT_QTY,0)) AS FIT_INV")
 
     # An option counts as present when it holds any stock. No size test here.
     lines.append(
@@ -266,8 +272,6 @@ def outer_select_metrics() -> str:
         names += [f"{bucket}_FULL_OPTIONS_GT{t}" for t in DEPTH_TIERS]
     for window in SALES_WINDOWS:
         names.append(f"FIT_SALES_{window}D")
-    # NOTE: FIT_INV is deliberately NOT listed here -- the final SELECT emits it explicitly
-    # alongside CAT_INV and STORE_TOTAL_INV. Listing it twice produces a duplicate column.
     return ",\n        ".join(f"COALESCE(F.{n}, 0) AS {n}" for n in names)
 
 
@@ -397,7 +401,11 @@ def build_store_query(spec: CategorySpec) -> str:
     ),
     METAFIELDS_STD AS (
         SELECT SKU_GROUP, META1 FROM METAFIELDS_RAW
-        WHERE META1 NOT IN ({_quote_list(spec.excluded_fits)})
+        -- Deliberately BARREL only, not spec.excluded_fits ("BARREL","OTHERS") -- OTHERS
+        -- must flow into FIT_TOTALS so CATEGORY_FIT_TOTALS' sum is the true category total.
+        -- OTHERS is never surfaced as a store-facing fit row (see OTHERS_TOTALS below); this
+        -- branch only runs for jeans (tokenise_fits=True), so hardcoding is safe today.
+        WHERE META1 NOT IN ('BARREL')
     ),"""
     else:
         ideal_cte = f"""
@@ -441,13 +449,17 @@ def build_store_query(spec: CategorySpec) -> str:
     sales_store = ",\n            ".join(
         f"SUM(COALESCE(SALES_LAST_{w}_DAYS, 0)) AS STORE_TOTAL_SALES_{w}D" for w in SALES_WINDOWS
     )
-    sales_cat = ",\n            ".join(
-        f"SUM(COALESCE(SALES_LAST_{w}_DAYS, 0)) AS CAT_SALES_{w}D" for w in SALES_WINDOWS
-    )
+    # Store-level denominator: whole store, every category, never SKU-excluded (rule: a
+    # store-level metric's denominator is a genuine store total).
     sales_passthrough = "\n        ".join(
-        f"COALESCE(C.CAT_SALES_{w}D, 0) AS CAT_SALES_{w}D,"
-        f" COALESCE(ST.STORE_TOTAL_SALES_{w}D, 0) AS STORE_TOTAL_SALES_{w}D,"
+        f"COALESCE(ST.STORE_TOTAL_SALES_{w}D, 0) AS STORE_TOTAL_SALES_{w}D,"
         for w in SALES_WINDOWS
+    )
+    cat_fit_totals_sums = ",\n            ".join(
+        f"SUM(FIT_SALES_{w}D) AS CAT_SALES_{w}D_GUARDED" for w in SALES_WINDOWS
+    )
+    cat_fit_totals_passthrough = ",\n        ".join(
+        f"COALESCE(CFT.CAT_SALES_{w}D_GUARDED, 0) AS CAT_SALES_{w}D_GUARDED" for w in SALES_WINDOWS
     )
 
     return f"""
@@ -483,13 +495,16 @@ def build_store_query(spec: CategorySpec) -> str:
         FROM SNITCH_DB.MAPLEMONK.OFFLINE_MASTER
         GROUP BY 1
     ),
-    CATEGORY_TOTALS AS (
+    -- Whole-catalog, no category filter, no SKU exclusion -- a store-level metric's
+    -- denominator is a genuine store total. Mirrors STORE_TOTALS' shape, adds only the
+    -- full-size qualification (the same predicate the per-fit full-size columns use).
+    STORE_FULL_SIZE_TOTALS AS (
         SELECT
             BRANCH_CODE,
-            {sales_cat},
-            SUM(COALESCE(INVENTORY, 0) + COALESCE(JIT_QTY, 0)) AS CAT_INV
-        FROM SNITCH_DB.MAPLEMONK.OFFLINE_MASTER
-        WHERE UPPER(NEW_CATEGORY) = '{spec.category}'
+            SUM(CASE WHEN {full_size_predicate("OM", include_jit=True)}
+                     THEN {size_units_expr("OM", include_jit=True, physical=True)} ELSE 0 END)
+                AS STORE_TOTAL_FULL_SIZE_INV
+        FROM SNITCH_DB.MAPLEMONK.OFFLINE_MASTER OM
         GROUP BY 1
     ),
     FIT_TOTALS AS (
@@ -501,6 +516,30 @@ def build_store_query(spec: CategorySpec) -> str:
         INNER JOIN METAFIELDS_STD MS ON UPPER(OM.SKU_GROUP) = UPPER(MS.SKU_GROUP)
         WHERE UPPER(OM.NEW_CATEGORY) = '{spec.category}'
         GROUP BY 1, 2
+    ),
+    -- The true category total: every fit FIT_TOTALS produced for this branch, including
+    -- OTHERS (jeans -- see METAFIELDS_STD above). Already plus+MP excluded, since every
+    -- FIT_TOTALS column is. This is what makes the fit-level %s and Delta/Gap Mix reconcile.
+    CATEGORY_FIT_TOTALS AS (
+        SELECT
+            BRANCH_CODE,
+            SUM(FIT_CURRENT_INV_STD)   AS CAT_CURRENT_INV_GUARDED,
+            SUM(FIT_FULL_SIZE_INV_STD) AS CAT_FULL_SIZE_INV_GUARDED,
+            {cat_fit_totals_sums}
+        FROM FIT_TOTALS
+        GROUP BY 1
+    ),
+    -- OTHERS is never a displayed fit row -- read only for the Data Quality drawer, to
+    -- surface stores with real unmapped-fit inventory/sales without adding an always-zero
+    -- 11th row to every store's fit list.
+    OTHERS_TOTALS AS (
+        SELECT
+            BRANCH_CODE,
+            FIT_CURRENT_INV_STD AS OTHERS_CURRENT_INV,
+            FIT_FULL_SIZE_INV_STD AS OTHERS_FULL_SIZE_INV,
+            FIT_SALES_30D AS OTHERS_SALES_30D
+        FROM FIT_TOTALS
+        WHERE FIT = 'OTHERS'
     )
     SELECT
         G.BRANCH_CODE,
@@ -514,16 +553,21 @@ def build_store_query(spec: CategorySpec) -> str:
         {moc_select},
         DM.STORE_DEPTH,
         {sales_passthrough}
-        COALESCE(F.FIT_INV, 0) AS FIT_INV,
-        COALESCE(C.CAT_INV, 0) AS CAT_INV,
-        COALESCE(ST.STORE_TOTAL_INV, 0) AS STORE_TOTAL_INV
+        COALESCE(ST.STORE_TOTAL_INV, 0) AS STORE_TOTAL_INV,
+        COALESCE(SFST.STORE_TOTAL_FULL_SIZE_INV, 0) AS STORE_TOTAL_FULL_SIZE_INV,
+        COALESCE(CFT.CAT_CURRENT_INV_GUARDED, 0) AS CAT_CURRENT_INV_GUARDED,
+        COALESCE(CFT.CAT_FULL_SIZE_INV_GUARDED, 0) AS CAT_FULL_SIZE_INV_GUARDED,
+        {cat_fit_totals_passthrough},
+        OT.OTHERS_CURRENT_INV, OT.OTHERS_FULL_SIZE_INV, OT.OTHERS_SALES_30D
     FROM STORE_FIT_GRID G
     LEFT JOIN FIT_TOTALS F
         ON G.BRANCH_CODE = F.BRANCH_CODE AND G.FIT_NAME = UPPER(F.FIT)
     LEFT JOIN ideal I
         ON G.BRANCH_CODE = I.BRANCH_CODE AND G.FIT_NAME = UPPER(I.META1)
-    LEFT JOIN CATEGORY_TOTALS C ON G.BRANCH_CODE = C.BRANCH_CODE
     LEFT JOIN STORE_TOTALS ST ON G.BRANCH_CODE = ST.BRANCH_CODE
+    LEFT JOIN STORE_FULL_SIZE_TOTALS SFST ON G.BRANCH_CODE = SFST.BRANCH_CODE
+    LEFT JOIN CATEGORY_FIT_TOTALS CFT ON G.BRANCH_CODE = CFT.BRANCH_CODE
+    LEFT JOIN OTHERS_TOTALS OT ON G.BRANCH_CODE = OT.BRANCH_CODE
     LEFT JOIN STORE_MAP SM ON G.BRANCH_CODE = SM.BRANCH_CODE
     LEFT JOIN BASE_STOCK_MAP BST ON G.BRANCH_CODE = BST.BRANCH_CODE
 {depth_join}
@@ -715,9 +759,12 @@ def build_category(spec: CategorySpec, conn=None) -> Optional[dict]:
     def _mix(numerator, denominator):
         return np.where(df[denominator] > 0, df[numerator] / df[denominator], 0)
 
+    # CAT_SALES_{w}D_GUARDED (from CATEGORY_FIT_TOTALS) is already plus+MP excluded and
+    # includes the OTHERS bucket -- the true category total. STORE_TOTAL_SALES_{w}D stays
+    # unguarded (store-level denominator rule).
     for w in SALES_WINDOWS:
-        df[f"FIT_SALES_MIX_{w}D"] = _mix(f"FIT_SALES_{w}D", f"CAT_SALES_{w}D")
-        df[f"CAT_SALES_MIX_{w}D"] = _mix(f"CAT_SALES_{w}D", f"STORE_TOTAL_SALES_{w}D")
+        df[f"FIT_SALES_MIX_{w}D"] = _mix(f"FIT_SALES_{w}D", f"CAT_SALES_{w}D_GUARDED")
+        df[f"CAT_SALES_MIX_{w}D"] = _mix(f"CAT_SALES_{w}D_GUARDED", f"STORE_TOTAL_SALES_{w}D")
 
     df["OPP_SALES_MIX_FIT"] = sum(
         df[f"FIT_SALES_MIX_{w}D"] * OPP_SALES_WEIGHTS[w] for w in SALES_WINDOWS
@@ -726,12 +773,16 @@ def build_category(spec: CategorySpec, conn=None) -> Optional[dict]:
         df[f"CAT_SALES_MIX_{w}D"] * OPP_SALES_WEIGHTS[w] for w in SALES_WINDOWS
     )
 
-    df["FIT_INV_MIX"] = _mix("FIT_INV", "CAT_INV")
-    df["CAT_INV_MIX"] = _mix("CAT_INV", "STORE_TOTAL_INV")
+    # Delta/Gap Mix compare the ideal target against FULL-SIZE inventory share, not current
+    # (raw) inventory share -- matches the allocation engine's FULL_OPTION_INV_MIX. Both
+    # numerator/denominator here are already plus+MP(+BARREL, via CATEGORY_FIT_TOTALS)
+    # excluded where the rule requires it.
+    df["FIT_FULL_SIZE_INV_MIX"] = _mix("FIT_FULL_SIZE_INV_STD", "CAT_FULL_SIZE_INV_GUARDED")
+    df["CAT_FULL_SIZE_INV_MIX"] = _mix("CAT_FULL_SIZE_INV_GUARDED", "STORE_TOTAL_FULL_SIZE_INV")
 
-    # Percentage-point gap between the blended ideal share and the actual inventory share.
-    df["GAP_MIX"] = (((df["OPP_SALES_MIX_FIT"] + df["META_MIX"]) / 2) - df["FIT_INV_MIX"]) * 100
-    df["DELTA"] = (((df["OPP_SALES_MIX_CAT"] + df["CAT_MIX"]) / 2) - df["CAT_INV_MIX"]) * 100
+    # Percentage-point gap between the blended ideal share and the actual full-size share.
+    df["GAP_MIX"] = (((df["OPP_SALES_MIX_FIT"] + df["META_MIX"]) / 2) - df["FIT_FULL_SIZE_INV_MIX"]) * 100
+    df["DELTA"] = (((df["OPP_SALES_MIX_CAT"] + df["CAT_MIX"]) / 2) - df["CAT_FULL_SIZE_INV_MIX"]) * 100
 
     stores = []
     for branch_code, group in df.groupby("BRANCH_CODE"):
@@ -773,6 +824,10 @@ def build_category(spec: CategorySpec, conn=None) -> Optional[dict]:
                 # META_MIX columns, so no existing number changes -- these are export-only.
                 "catMix": _opt_num(row, "CAT_MIX_RAW"),
                 "metaMix": _opt_num(row, "META_MIX_RAW"),
+                # Fit's share of its category's last-30-day sales at this store
+                # (FIT_SALES_30D / CAT_SALES_30D). Same fit-normalization taxonomy as the
+                # allocation engine's normalize_fit (see jeans_fit_case/trousers_fit_case).
+                "salesMixL30": _opt_num(row, "FIT_SALES_MIX_30D"),
                 "currentInvStd": _req_int(row, "FIT_CURRENT_INV_STD"),
                 "fullSizeInvStd": full_size_inv,
                 "atStoreInvStd": at_store_inv,
@@ -811,7 +866,21 @@ def build_category(spec: CategorySpec, conn=None) -> Optional[dict]:
             # fit row for this store -- see DEPTH_MAP). Distinct from DEPTH_TIERS, the
             # inventory-unit thresholds used for the >4/>8/>12/>16 columns elsewhere.
             "depth": _opt_num(first, "STORE_DEPTH"),
+            # Category's share of the store's total last-30-day sales, across all categories
+            # (CAT_SALES_30D / STORE_TOTAL_SALES_30D). Store-level, like CAT_MIX -- same value
+            # repeated on every fit row, read once here.
+            "salesMixL30": _opt_num(first, "CAT_SALES_MIX_30D"),
             "storeTotalInv": _req_int(first, "STORE_TOTAL_INV"),
+            # New denominators for the fit-row Current Inv %/Full Size Inv % (category share,
+            # not store share) -- already plus+MP excluded, see CATEGORY_FIT_TOTALS.
+            "catCurrentInvGuarded": _opt_num(first, "CAT_CURRENT_INV_GUARDED"),
+            "catFullSizeInvGuarded": _opt_num(first, "CAT_FULL_SIZE_INV_GUARDED"),
+            # Unmapped-fit ("Others") inventory/sales at this store -- never shown as a fit
+            # row; only flagged in the Data Quality drawer when genuinely non-zero. None for
+            # trousers (no Others bucket there).
+            "othersCurrentInv": _opt_num(first, "OTHERS_CURRENT_INV"),
+            "othersFullSizeInv": _opt_num(first, "OTHERS_FULL_SIZE_INV"),
+            "othersSalesL30": _opt_num(first, "OTHERS_SALES_30D"),
             "storeType": "A+B" if branch_code_norm in AB_STORE_CODES else "Normal",
             "fits": fits_data,
         })

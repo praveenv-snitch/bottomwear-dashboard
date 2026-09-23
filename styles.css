@@ -1369,6 +1369,22 @@ tr:nth-child(2) .fs-tooltip-popover::after {
 .store-health-table th.sorted-asc, .store-health-table th.sorted-desc { color: var(--accent-blue); }
 .store-health-table th.sorted-asc .sort-icon, .store-health-table th.sorted-desc .sort-icon { color: var(--accent-blue); }
 
+/* Unit-of-measure sub-label under an ambiguous header (e.g. "OPTS (INV %)" under CURRENT,
+   "UNITS (Δ%)" under DELTA) -- states the unit once in the header, industry convention for
+   dense data grids, rather than tagging every cell in the column. */
+.store-health-table th .col-sub-label {
+    display: block;
+    font-size: 0.6rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: none;
+    letter-spacing: 0;
+    margin-top: 1px;
+}
+
+/* DELTA column's units figure: neutral, only the adjacent %/sign carries colour. */
+.store-health-table td .delta-units { color: var(--ink); margin-right: 2px; }
+
 .store-health-table td {
     padding: 0.5rem 0.6rem;
     border-bottom: 1px solid var(--border-subtle);
@@ -1402,6 +1418,20 @@ tr:nth-child(2) .fs-tooltip-popover::after {
 .sh-store-name { display: block; font-weight: 800; color: var(--ink); font-size: 0.8125rem; }
 .sh-store-meta { display: block; font-size: 0.68rem; font-weight: 600; color: var(--text-muted); margin-top: 1px; }
 
+/* Depth Target badge, relocated from its own column beside the store name (2026-09-21). */
+.sh-depth-badge {
+    display: inline-block;
+    margin-left: 0.4rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: 9999px;
+    background: var(--panel-bg);
+    border: 1px solid var(--border-color);
+    color: var(--ink);
+    font-size: 0.65rem;
+    font-weight: 800;
+    vertical-align: middle;
+}
+
 .store-health-table tbody tr.sh-row { cursor: pointer; }
 .store-health-table tbody tr.sh-row:hover > td { background: var(--hover-bg); }
 .store-health-table tbody tr.sh-row.expanded-row > td { background: var(--panel-bg); }
@@ -1423,6 +1453,10 @@ tr:nth-child(2) .fs-tooltip-popover::after {
 .metric-stack { display: flex; flex-direction: row; align-items: baseline; justify-content: center; gap: 0.35rem; }
 .metric-stack .ms-main { font-weight: 800; color: var(--ink); line-height: 1.2; font-size: 0.8125rem; }
 .metric-stack .ms-sub { font-size: 0.72rem; font-weight: 700; color: var(--pct-blue); line-height: 1.2; }
+/* fullSizeCell() renders its own .ms-sub inside .fullsize-cell, not .metric-stack, so the
+   rule above never matched it -- it fell through to the table's blanket #000 rule and
+   rendered black instead of the blue every other percentage uses. */
+.fullsize-cell .ms-sub { color: var(--pct-blue); }
 
 /* Full size: the count and its inventory share on one line, the composition beneath.
    Two segments, not three -- replenishment is tiny estate-wide, so a third slice merged

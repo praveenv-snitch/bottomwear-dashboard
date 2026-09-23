@@ -639,6 +639,11 @@ function renderDashboard() {
 // (used everywhere else) deliberately erase -- see that file's fillna comment. A Meta Mix of
 // exactly 0 is a real business decision ("we don't want this fit stocked here") and must
 // NOT be flagged; only a genuinely missing (null) value is.
+//
+// Also flags stores with real "Others" (unmapped-fit) inventory/sales -- SKUs whose fit
+// couldn't be classified into any of the 10 named jeans fits. This is deliberately NOT a
+// row in the per-store fit table (it would render 0 almost everywhere); it only shows up
+// here, and only when genuinely non-zero, per Kanishk's call.
 function renderDataQuality(filteredStores) {
     const tbody = document.getElementById('data-quality-tbody');
     const countEl = document.getElementById('data-quality-count');
@@ -659,6 +664,13 @@ function renderDataQuality(filteredStores) {
             missing.push(`META MIX (${missingMetaFits.join(', ')})`);
         }
 
+        const othersCurrentInv = num(store.othersCurrentInv);
+        const othersFullSizeInv = num(store.othersFullSizeInv);
+        if ((othersCurrentInv !== null && othersCurrentInv > 0) ||
+            (othersFullSizeInv !== null && othersFullSizeInv > 0)) {
+            missing.push(`OTHERS FIT (${fmtNum(othersCurrentInv)} inv unmapped)`);
+        }
+
         if (missing.length > 0) {
             rows.push({ branchCode: store.branchCode, storeName: store.storeName, missing });
         }
@@ -674,7 +686,7 @@ function renderDataQuality(filteredStores) {
     }
 
     if (rows.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="3" class="sh-empty">No missing Base Stock / Cat Mix / Meta Mix values in this selection.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="3" class="sh-empty">No missing Base Stock / Cat Mix / Meta Mix values, or unmapped-fit inventory, in this selection.</td></tr>';
         return;
     }
 
@@ -700,12 +712,20 @@ function renderPanelO(filteredStores) {
     let totalFullSizeGT12 = 0;
     let totalFullSizeGT16 = 0;
     let totalGapFit = 0;
+    // Gap (Fit) Inv Delta: gapMix% x CAT_MIX x BASE_STOCK per (store, fit), clamped at 0 and
+    // summed -- the engine's own NEED_RAW multiplier, at the same grain Gap (Fit) itself sums
+    // at. Signed per-row values still show on the table; only this KPI sum excludes negatives.
+    let totalFitInvDeltaUnits = 0;
 
     let totalMocStore = 0;
     let mocStoreMissing = 0;
     let totalGapStore = 0;
     let gapStoreMissing = 0;
     let storeCount = 0;
+    // Gap (Store) Inv Delta: delta% x that store's own Base Stock, clamped at 0 and summed --
+    // replaces the old inventory-weighted-mean method (removed 2026-09-23) so this number and
+    // its % always reconcile with each other by construction.
+    let totalStoreInvDeltaUnits = 0;
 
     let totalStoreBaseStock = 0;
     let totalStoreInv = 0;
@@ -755,6 +775,12 @@ function renderPanelO(filteredStores) {
                 totalMocStore += storeMoc;
                 totalGapStore += Math.max(0, storeMoc - storeFullSize);
             }
+
+            const storeDelta = num(store.delta);
+            if (storeDelta !== null) {
+                const storeInvDeltaUnits = (storeDelta / 100) * (store.storeTotalBaseStock || 0);
+                totalStoreInvDeltaUnits += Math.max(0, storeInvDeltaUnits);
+            }
         }
     });
 
@@ -801,7 +827,14 @@ function renderPanelO(filteredStores) {
             totalFullSizeGT12 = addNullable(totalFullSizeGT12, fullSizeGT12);
             totalFullSizeGT16 = addNullable(totalFullSizeGT16, fullSizeGT16);
             totalGapFit += Math.max(0, ideal - fullSize);
-            
+
+            const fitGapMix = num(fit.gapMix);
+            const fitCatMix = num(fit.catMix); // store-level CAT_MIX, repeated per fit row
+            if (fitGapMix !== null && fitCatMix !== null) {
+                const fitInvDeltaUnits = (fitGapMix / 100) * fitCatMix * (store.storeTotalBaseStock || 0);
+                totalFitInvDeltaUnits += Math.max(0, fitInvDeltaUnits);
+            }
+
             totalCurrentInvCat += currentInv;
             totalFullSizeInvCat += fullSizeInv;
             totalFullSizeInvCatGT4 = addNullable(totalFullSizeInvCatGT4, fullSizeInvGT4);
@@ -816,7 +849,8 @@ function renderPanelO(filteredStores) {
                     replenishment: 0, fresh: 0, freshGT4: 0, freshGT8: 0, freshGT12: 0,
                     fullSize: 0, fullSizeGT4: 0, fullSizeGT8: 0, fullSizeGT12: 0, fullSizeGT16: 0, gap: 0,
                     baseStock: 0, currentInv: 0, fullSizeInv: 0, fullSizeInvGT4: 0, fullSizeInvGT8: 0, fullSizeInvGT12: 0, fullSizeInvGT16: 0,
-                    atStoreInv: 0, replenishmentInv: 0, freshInv: 0
+                    atStoreInv: 0, replenishmentInv: 0, freshInv: 0,
+                    salesMixL30Weighted: 0, salesMixL30Weight: 0
                 };
             }
             fitAggregates[fitName].ideal += ideal;
@@ -848,6 +882,17 @@ function renderPanelO(filteredStores) {
             fitAggregates[fitName].atStoreInv += atStoreInv;
             fitAggregates[fitName].replenishmentInv += replenishmentInv;
             fitAggregates[fitName].freshInv += freshInv;
+
+            // Sales Mix (L30): an inventory-weighted mean of each store-fit's own ratio
+            // (FIT_SALES_MIX_30D), same weighting convention as the per-store table's totals
+            // row (invWeightedMean, weight = store's total inventory). This is the only ratio
+            // column in this drawer -- every other column here is a plain sum.
+            const salesMixL30 = num(fit.salesMixL30);
+            const storeTotalInvForWeight = num(store.storeTotalInv);
+            if (salesMixL30 !== null && storeTotalInvForWeight !== null) {
+                fitAggregates[fitName].salesMixL30Weighted += salesMixL30 * storeTotalInvForWeight;
+                fitAggregates[fitName].salesMixL30Weight += storeTotalInvForWeight;
+            }
         });
     });
 
@@ -971,39 +1016,51 @@ function renderPanelO(filteredStores) {
         gapEl.className = 'overview-value';
     }
 
-    // Calculate Aggregated Delta & Inventory Delta (in units)
-    let weightedDeltaSum = 0;
-    let totalInvForDelta = 0;
-    const uniqueStoreDeltas = new Set();
-    filteredStores.forEach(store => {
-        const storeName = store.storeName;
-        if (!uniqueStoreDeltas.has(storeName)) {
-            uniqueStoreDeltas.add(storeName);
-            const delta = store.delta || 0;
-            const inv = store.storeTotalInv || 0;
-            weightedDeltaSum += delta * inv;
-            totalInvForDelta += inv;
-        }
-    });
-    const aggregatedDelta = totalInvForDelta > 0 ? (weightedDeltaSum / totalInvForDelta) : 0;
-    const invDeltaUnits = Math.round(totalStoreBaseStock * (aggregatedDelta / 100));
+    // Gap (Store) Inv Delta: units already summed above (totalStoreInvDeltaUnits, clamped at
+    // 0 per store -- an oversupplied store contributes nothing to this KPI, though its own
+    // row in the table still shows the real negative). % is derived back by dividing by
+    // total Base Stock, not a separately-weighted mean, so the two numbers always reconcile
+    // with each other exactly (removed the old inventory-weighted-mean method, 2026-09-23).
+    const invDeltaPct = totalStoreBaseStock > 0 ? (totalStoreInvDeltaUnits / totalStoreBaseStock) * 100 : 0;
+    const invDeltaUnits = Math.round(totalStoreInvDeltaUnits);
 
-    const deltaSign = aggregatedDelta >= 0 ? '+' : '';
+    const deltaSign = invDeltaPct >= 0 ? '+' : '';
     const valInvDeltaEl = document.getElementById('val-inv-delta');
     const valInvDeltaPctEl = document.getElementById('val-inv-delta-pct');
 
     valInvDeltaEl.textContent = `${deltaSign}${invDeltaUnits.toLocaleString()}`;
-    valInvDeltaPctEl.textContent = `(${deltaSign}${aggregatedDelta.toFixed(1)}%)`;
+    valInvDeltaPctEl.textContent = `(${deltaSign}${invDeltaPct.toFixed(1)}%)`;
 
-    // Reset and apply same color scheme as gapMix in store cards
     valInvDeltaEl.classList.remove('gap-pos', 'gap-neg');
     valInvDeltaPctEl.classList.remove('gap-pos', 'gap-neg');
-    if (aggregatedDelta > 0) {
+    if (invDeltaPct > 0) {
         valInvDeltaEl.classList.add('gap-pos');
         valInvDeltaPctEl.classList.add('gap-pos');
-    } else if (aggregatedDelta < 0) {
+    } else if (invDeltaPct < 0) {
         valInvDeltaEl.classList.add('gap-neg');
         valInvDeltaPctEl.classList.add('gap-neg');
+    }
+
+    // Gap (Fit) Inv Delta: same method, at fit grain -- units summed above
+    // (totalFitInvDeltaUnits, clamped per (store, fit)), % derived by dividing by
+    // totalBaseStockCat (the category's own base stock across the selected stores).
+    const fitInvDeltaPct = totalBaseStockCat > 0 ? (totalFitInvDeltaUnits / totalBaseStockCat) * 100 : 0;
+    const fitInvDeltaUnitsRounded = Math.round(totalFitInvDeltaUnits);
+    const fitDeltaSign = fitInvDeltaPct >= 0 ? '+' : '';
+    const valFitInvDeltaEl = document.getElementById('val-fit-inv-delta');
+    const valFitInvDeltaPctEl = document.getElementById('val-fit-inv-delta-pct');
+    if (valFitInvDeltaEl && valFitInvDeltaPctEl) {
+        valFitInvDeltaEl.textContent = `${fitDeltaSign}${fitInvDeltaUnitsRounded.toLocaleString()}`;
+        valFitInvDeltaPctEl.textContent = `(${fitDeltaSign}${fitInvDeltaPct.toFixed(1)}%)`;
+        valFitInvDeltaEl.classList.remove('gap-pos', 'gap-neg');
+        valFitInvDeltaPctEl.classList.remove('gap-pos', 'gap-neg');
+        if (fitInvDeltaPct > 0) {
+            valFitInvDeltaEl.classList.add('gap-pos');
+            valFitInvDeltaPctEl.classList.add('gap-pos');
+        } else if (fitInvDeltaPct < 0) {
+            valFitInvDeltaEl.classList.add('gap-neg');
+            valFitInvDeltaPctEl.classList.add('gap-neg');
+        }
     }
 
     // Render Summary Table
@@ -1036,15 +1093,25 @@ function renderPanelO(filteredStores) {
             const pctFresh = roundedCurrent > 0 ? ((roundedFresh / roundedCurrent) * 100).toFixed(1) : '0.0';
             const pctFullSize = roundedCurrent > 0 ? ((roundedFullSize / roundedCurrent) * 100).toFixed(1) : '0.0';
 
+            // Sales Mix (L30): inventory-weighted mean of this fit's FIT_SALES_MIX_30D across
+            // the filtered stores (see the accumulation above) -- the only ratio column in this
+            // drawer, so it is not a plain sum like every other column here.
+            const salesMixL30Pct = data.salesMixL30Weight > 0
+                ? ((data.salesMixL30Weighted / data.salesMixL30Weight) * 100).toFixed(1)
+                : null;
+
             const row = document.createElement('tr');
             row.innerHTML = `
                 <td class="fit-cell">${shortFitName}</td>
-                
+
+                <!-- SALES MIX (L30) -->
+                <td class="col-divider pct-label">${salesMixL30Pct === null ? MISSING_TEXT : salesMixL30Pct + '%'}</td>
+
                 <!-- IDEAL columns -->
                 <td class="col-divider num-main">${data.ideal.toLocaleString()}</td>
                 <td class="num-sub">${roundedBase.toLocaleString()}</td>
                 <td class="pct-label">${basePct}%</td>
-                
+
                 <!-- CURR columns -->
                 <td class="col-divider num-main">${data.current.toLocaleString()}</td>
                 <td class="num-sub">${roundedCurrent.toLocaleString()}</td>
@@ -1126,6 +1193,9 @@ function computeStoreMetrics(store) {
         // every fit row for this store (see server_build.py's DEPTH_MAP), so read once here
         // rather than summed/averaged across fits.
         depth:          num(store.depth),
+        // Category's share of the store's total last-30-day sales (CAT_SALES_MIX_30D) --
+        // also store-level, read once here like depth/moc.
+        salesMixL30:    num(store.salesMixL30),
         delta:          num(store.delta),
         storeTotalInv:  num(store.storeTotalInv)
     };
@@ -1134,6 +1204,12 @@ function computeStoreMetrics(store) {
     // Options short of the store's minimum option count, clamped at 0.
     m.optionGap = (m.moc === null || m.actualFullSize === null)
         ? null : Math.max(0, m.moc - m.actualFullSize);
+
+    // Inv Delta in units: delta% applied to this store's own Base Stock target -- same
+    // term the Gap (Store) KPI's Inv Delta sub-line sums (there, clamped at 0 first; here,
+    // signed -- an oversupplied store shows a real negative, not a fabricated 0).
+    m.deltaUnits = m.delta === null
+        ? null : Math.round((m.delta / 100) * (num(store.storeTotalBaseStock) || 0));
 
     // Inventory share of the store's ENTIRE inventory, matching the Panel O tiles and store
     // delta, so Cat Mix (target share) and Current inv% (actual share) compare directly.
@@ -1162,14 +1238,32 @@ function computeFitMetrics(fit, store) {
         // DEPTH TGT is a store-level value, not a fit-level one -- deliberately not repeated
         // on every fit row (it would just be the same number ten times).
         depth:          null,
+        // Fit's share of its category's last-30-day sales at this store (FIT_SALES_MIX_30D).
+        salesMixL30:    num(fit ? fit.salesMixL30 : null),
         delta:          num(fit ? fit.gapMix : null),       // fit-within-category analogue of store delta
-        storeTotalInv:  num(store.storeTotalInv)
+        storeTotalInv:  num(store.storeTotalInv),
+        // Category totals (already plus+MP excluded, includes the Others bucket) -- the
+        // fit-row Current/Full Size % denominators, NOT the store's whole inventory. A fit's
+        // % is "this fit's share of the category," so these 10 rows can legitimately sum to
+        // less than 100% wherever that store has real Others-tagged inventory.
+        catCurrentInvGuarded:  num(store.catCurrentInvGuarded),
+        catFullSizeInvGuarded: num(store.catFullSizeInvGuarded)
     };
     SH_DEPTH_TIERS.forEach(t => { m['gt' + t] = num(fit ? fit['actualFullSizeGT' + t] : null); });
     m.optionGap = (m.moc === null || m.actualFullSize === null)
         ? null : Math.max(0, m.moc - m.actualFullSize);
-    m.currentInvPct  = fmtPct(m.currentInv, m.storeTotalInv);
-    m.fullSizeInvPct = fmtPct(m.fullSizeInv, m.storeTotalInv);
+    m.currentInvPct  = fmtPct(m.currentInv, m.catCurrentInvGuarded);
+    m.fullSizeInvPct = fmtPct(m.fullSizeInv, m.catFullSizeInvGuarded);
+
+    // Inv Delta in units: gapMix% applied to CAT_MIX x BASE_STOCK (the store's own category
+    // base stock -- the engine's own NEED_RAW multiplier). Note this uses the STORE-level
+    // CAT_MIX, not this fit's META_MIX (m.catMix above) -- the engine multiplies its per-fit
+    // gap by the category's base stock, not the fit's own slice of it. Signed -- an
+    // oversupplied fit shows a real negative, matching the Gap (Fit) KPI's sub-line, which
+    // clamps only when summing, not here.
+    const storeCatMix = num(store.fits && store.fits[0] ? store.fits[0].catMix : null);
+    m.deltaUnits = (m.delta === null || storeCatMix === null)
+        ? null : Math.round((m.delta / 100) * storeCatMix * (num(store.storeTotalBaseStock) || 0));
     return m;
 }
 
@@ -1230,15 +1324,22 @@ function depthCell(value, tier) {
     return '<td class="num-cell depth-' + tier + '">' + value.toLocaleString() + '</td>';
 }
 
-// Colour only where the sign carries meaning.
-function signedCell(value, extraClass) {
-    if (value === null) {
+// DELTA column: Inv Delta units (neutral colour) beside the delta %, which keeps the sign
+// colour -- e.g. "250 (1.2%)". Units are signed and never clamped (an oversupplied
+// store/fit shows a real negative, e.g. "-40 (-4.0%)"); only the Gap (Store)/Gap (Fit) KPI
+// sub-line sums exclude negative rows, not this per-row display.
+function deltaCell(m, extraClass) {
+    if (m.delta === null) {
         return '<td class="num-cell ' + extraClass + '"><span class="val-missing">' + MISSING_TEXT + '</span></td>';
     }
-    const sign = value > 0 ? '+' : '';
-    const colour = value > 0 ? 'gap-pos' : (value < 0 ? 'gap-neg' : '');
-    return '<td class="num-cell ' + extraClass + '"><span class="' + colour + '">' + sign +
-           value.toLocaleString(undefined, { maximumFractionDigits: 1 }) + '</span></td>';
+    const sign = m.delta > 0 ? '+' : '';
+    const colour = m.delta > 0 ? 'gap-pos' : (m.delta < 0 ? 'gap-neg' : '');
+    const unitsText = m.deltaUnits === null ? MISSING_TEXT : m.deltaUnits.toLocaleString();
+    const pctText = sign + m.delta.toLocaleString(undefined, { maximumFractionDigits: 1 }) + '%';
+    return '<td class="num-cell ' + extraClass + '">' +
+           '<span class="delta-units">' + unitsText + '</span> ' +
+           '<span class="' + colour + '">(' + pctText + ')</span>' +
+           '</td>';
 }
 
 // The numeric columns shared by store rows, fit rows and the totals row. `m.mocMissingCount`
@@ -1256,22 +1357,29 @@ function sharedMetricCells(m) {
         (mocTitle ? ` title="${mocTitle}"` : '') + '>' +
         (m.moc === null ? MISSING_TEXT : m.moc.toLocaleString()) + '</span>';
 
-    const depthTitle = m.depth === null ? 'No DEPTH value in this category’s ideal table.' : '';
-    const depthCellVal = '<span' + (m.depth === null ? ' class="val-missing"' : '') +
-        (depthTitle ? ` title="${depthTitle}"` : '') + '>' +
-        (m.depth === null ? MISSING_TEXT : m.depth.toLocaleString(undefined, { maximumFractionDigits: 1 })) +
-        '</span>';
+    const salesMixCell = m.salesMixL30 === null
+        ? '<span class="val-missing">' + MISSING_TEXT + '</span>'
+        : (m.salesMixL30 * 100).toFixed(1) + '%';
 
-    return '<td class="num-cell">' + catMixCell + '</td>' +
-           '<td class="num-cell">' + mocCell + '</td>' +
-           '<td class="num-cell">' + depthCellVal + '</td>' +
+    return '<td class="num-cell">' + mocCell + '</td>' +
+           '<td class="num-cell">' + catMixCell + '</td>' +
+           '<td class="num-cell">' + salesMixCell + '</td>' +
            '<td class="num-cell col-divider">' + metricStack(m.currentOptions, m.currentInvPct) + '</td>' +
            '<td class="num-cell col-divider">' + fullSizeCell(m) + '</td>' +
            SH_DEPTH_TIERS.map(function (t) { return depthCell(m['gt' + t], t); }).join('') +
            '<td class="num-cell col-divider"' +
            (m.mocMissingCount ? ` title="${m.mocMissingCount} of ${m.mocTotalCount} stores excluded: no MOC value."` : '') +
            '>' + fmtNum(m.optionGap) + '</td>' +
-           signedCell(m.delta, 'col-divider');
+           deltaCell(m, 'col-divider');
+}
+
+// Depth Target, relocated from its own column into a badge beside the store name (2026-09-21).
+// Same store.depth / DEPTH_MAP value, unchanged formula -- "D" is short for Depth Target,
+// space-constrained cell, per Kanishk.
+function depthBadge(depth) {
+    if (depth === null || depth === undefined) return '';
+    return '<span class="sh-depth-badge" title="Depth Target: the ideal table’s own DEPTH column -- planned units-per-size target, the denominator in the MOC (Fit) formula. Not the same as the DEPTH group of inventory tiers (&gt;4/&gt;8/&gt;12/&gt;16).">D ' +
+           depth.toLocaleString(undefined, { maximumFractionDigits: 1 }) + '</span>';
 }
 
 // Prefer the allocation tab's prefix-aware shortener; fall back to the card-era split.
@@ -1374,6 +1482,7 @@ function renderPanelA(filteredStores) {
             optionGap:      m.optionGap      ?? 0,
             moc:            m.moc            ?? 0,
             catMix:         m.catMix         ?? 0,
+            salesMixL30:    m.salesMixL30    ?? 0,
             branchCode:     parseInt(store.branchCode, 10) || 0
         };
         SH_DEPTH_TIERS.forEach(function (t) { store.aggMetrics['gt' + t] = m['gt' + t] ?? 0; });
@@ -1408,8 +1517,8 @@ function renderPanelA(filteredStores) {
     // Pinned totals row over the filtered set. Must reconcile with the Panel O tiles above.
     const ms = rows.map(function (s) { return s.metrics; });
 
-    // Cat Mix and Delta are shares, so they are averaged weighted by store inventory, not
-    // summed. This matches how renderPanelO aggregates delta for the Inv Delta tile.
+    // Cat Mix (and Depth/Sales Mix) are shares, so they are averaged weighted by store
+    // inventory, not summed. Delta no longer uses this -- see totalDeltaPct below.
     function invWeightedMean(key) {
         let weighted = 0, weight = 0;
         ms.forEach(function (m) {
@@ -1429,10 +1538,29 @@ function renderPanelA(filteredStores) {
     const mocAgg = sumFieldSkipNull(ms, 'moc');
     const optionGapAgg = sumFieldSkipNull(ms, 'optionGap');
 
+    // Delta/Inv Delta: summed in units (each row's own delta% x its own Base Stock), then
+    // delta% is derived back by dividing by summed Base Stock -- no weighted-mean method any
+    // more (removed 2026-09-23, matching the same change in renderPanelO's KPI tiles), so
+    // this row's units and % always reconcile with each other exactly. Signed, not clamped.
+    let totalDeltaUnits = 0;
+    let totalBaseStockForDelta = 0;
+    let deltaUnitsSeen = false;
+    rows.forEach(function (store) {
+        const m = store.metrics;
+        if (m.deltaUnits === null) return;
+        deltaUnitsSeen = true;
+        totalDeltaUnits += m.deltaUnits;
+        totalBaseStockForDelta += num(store.storeTotalBaseStock) || 0;
+    });
+    const totalDeltaPct = (deltaUnitsSeen && totalBaseStockForDelta > 0)
+        ? (totalDeltaUnits / totalBaseStockForDelta) * 100 : null;
+
     const totals = {
         catMix: invWeightedMean('catMix'),
-        delta:  invWeightedMean('delta'),
+        delta:  totalDeltaPct,
+        deltaUnits: deltaUnitsSeen ? totalDeltaUnits : null,
         depth:  invWeightedMean('depth'),
+        salesMixL30: invWeightedMean('salesMixL30'),
         moc:            mocAgg.total,
         mocMissingCount: mocAgg.missing,
         mocTotalCount:   mocAgg.count,
@@ -1470,6 +1598,7 @@ function renderPanelA(filteredStores) {
             '<td class="sh-br-cell"><span class="expand-arrow" id="sh-arrow-' + i + '">▶</span>' +
             (parseInt(store.branchCode, 10) || store.branchCode) + '</td>' +
             '<td class="sh-store-cell"><span class="sh-store-name">' + shortenStoreName(store.storeName) +
+            depthBadge(store.metrics.depth) +
             '</span><span class="sh-store-meta">' + (store.cluster || '') +
             (store.poc ? ' · ' + store.poc : '') + '</span></td>' +
             sharedMetricCells(store.metrics);
@@ -1617,6 +1746,7 @@ function storeHealthStoreSheet() {
             'Cluster': store.cluster || '',
             'POC': store.poc || '',
             'Cat Mix %': m.catMix === null ? '' : Math.round(m.catMix * 1000) / 10,
+            'Sales Mix (L30) %': m.salesMixL30 === null ? '' : Math.round(m.salesMixL30 * 1000) / 10,
             'MOC': xv(m.moc),
             'Depth Target': xv(m.depth),
             'Current Options': xv(m.currentOptions),
@@ -1632,6 +1762,7 @@ function storeHealthStoreSheet() {
         SH_DEPTH_TIERS.forEach(function (t) { row['Full Size >' + t + ' Units'] = xv(m['gt' + t]); });
         row['Option Gap (MOC - Full Size)'] = xv(m.optionGap);
         row['Delta %'] = xv(m.delta);
+        row['Inv Delta (Units)'] = xv(m.deltaUnits);
         row['Store Total Inv'] = xv(m.storeTotalInv);
         return row;
     });
@@ -1656,6 +1787,7 @@ function storeHealthFitSheet() {
                 'POC': store.poc || '',
                 'Fit': fitName,
                 'Meta Mix %': fm.catMix === null ? '' : Math.round(fm.catMix * 1000) / 10,
+                'Sales Mix (L30) %': fm.salesMixL30 === null ? '' : Math.round(fm.salesMixL30 * 1000) / 10,
                 'Ideal Options': xv(fm.moc),
                 'Current Options': xv(fm.currentOptions),
                 'Current Inv': xv(fm.currentInv),
@@ -1670,6 +1802,7 @@ function storeHealthFitSheet() {
             SH_DEPTH_TIERS.forEach(function (t) { row['Full Size >' + t + ' Units'] = xv(fm['gt' + t]); });
             row['Option Gap (Ideal - Full Size)'] = xv(fm.optionGap);
             row['Gap Mix %'] = xv(fm.delta);
+            row['Inv Delta (Units)'] = xv(fm.deltaUnits);
             rows.push(row);
         });
     });
