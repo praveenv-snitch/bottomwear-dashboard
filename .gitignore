@@ -5,3 +5,10 @@ __pycache__/
 server.py
 *.prev
 past data/
+*Creds*
+*creds*
+*credential*
+*.xlsx
+PAT*TOKEN*
+*.pem
+*_key.json
