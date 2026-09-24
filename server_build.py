@@ -35,7 +35,6 @@ import json
 import math
 import os
 import warnings
-import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Callable, Dict, List, Optional
@@ -640,31 +639,61 @@ FILTERS_QUERY = f"""
 # ─────────────────────────── Connection ───────────────────────────
 
 
-def get_snowflake_conn():
-    """One connection attempt, no retry, read-only, SSO via external browser.
+# Vendored from bottomwear_v2_io.py's load_snowflake_settings/SNOWFLAKE_SETTING_ENV, because
+# this repo (Cloudflare Workers deploy target) no longer sits next to the engine's Code files/
+# directory in CI -- a GitHub Actions checkout only has this repo, not the sibling engine repo.
+# Keep this in sync with bottomwear_v2_io.py if that loader's logic changes; do not let the two
+# diverge on what counts as an "approved" Snowflake setting.
+SNOWFLAKE_SETTING_ENV = {
+    "user": "SNOWFLAKE_USER", "account": "SNOWFLAKE_ACCOUNT",
+    "warehouse": "SNOWFLAKE_WAREHOUSE", "database": "SNOWFLAKE_DATABASE",
+    "schema": "SNOWFLAKE_SCHEMA", "role": "SNOWFLAKE_ROLE",
+    "password": "SNOWFLAKE_PASSWORD", "authenticator": "SNOWFLAKE_AUTHENTICATOR",
+}
 
-    Credentials come from snowflake_config.json (git-ignored). The previous script held a
-    plaintext password inline, contradicting the project's hard rules.
+
+def _load_snowflake_settings(config_path):
+    """Local JSON profile (if present), then environment-variable overrides.
+
+    In CI there is no config file at all -- every setting comes from a GitHub Actions
+    secret exported as an env var, which is exactly what this function already supports.
+    """
+    settings = {}
+    if config_path and os.path.exists(config_path):
+        with open(config_path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+        if not isinstance(raw, dict):
+            raise RuntimeError("Snowflake config must contain one JSON object.")
+        settings.update({str(k).lower(): v for k, v in raw.items() if v not in (None, "")})
+    for key, env_name in SNOWFLAKE_SETTING_ENV.items():
+        if os.getenv(env_name):
+            settings[key] = os.environ[env_name]
+    required = ("user", "account", "warehouse", "database", "schema")
+    missing = [key for key in required if not settings.get(key)]
+    if missing:
+        raise RuntimeError(
+            "Missing approved Snowflake settings: " + ", ".join(missing)
+            + ". Set them via snowflake_config.json (local) or environment variables (CI)."
+        )
+    allowed = set(SNOWFLAKE_SETTING_ENV) | {"login_timeout", "network_timeout"}
+    return {key: value for key, value in settings.items() if key in allowed}
+
+
+def get_snowflake_conn():
+    """One connection attempt, no retry, read-only.
+
+    Locally: credentials come from snowflake_config.json (git-ignored), same shared file the
+    engine uses, one directory above this repo -- unchanged from before.
+    In CI: that path doesn't exist on the runner (only this repo is checked out), so every
+    setting comes from environment variables (GitHub Actions secrets) instead -- see
+    SNOWFLAKE_SETTING_ENV above. Either path never inlines a secret into this source file.
     """
     import snowflake.connector
 
-    # Reuse the engine's approved loader rather than re-implementing config handling, so the
-    # dashboard and the engine cannot drift apart on how Snowflake access is governed.
-    engine_dir = os.path.abspath(os.path.join(HERE, ".."))
-    if engine_dir not in sys.path:
-        sys.path.insert(0, engine_dir)
-    from bottomwear_v2_io import load_snowflake_settings  # noqa: E402
-
-    config_path = os.path.join(engine_dir, "snowflake_config.json")
-    if not os.path.exists(config_path):
-        raise FileNotFoundError(
-            f"{config_path} not found. Copy snowflake_config.example.json and fill it in; "
-            "credentials must never be written into this file."
-        )
-
-    settings = load_snowflake_settings(config_path)
+    config_path = os.path.abspath(os.path.join(HERE, "..", "snowflake_config.json"))
+    settings = _load_snowflake_settings(config_path)
     # One attempt, no retry. A failure here is surfaced, not retried -- repeated attempts
-    # mean repeated Duo pushes.
+    # mean repeated Duo pushes (or, for the CI service account, repeated auth-failure noise).
     return snowflake.connector.connect(**settings)
 
 

@@ -2046,6 +2046,31 @@ function startScriptJs() {
     if (btnExportMapping) {
         btnExportMapping.addEventListener('click', () => exportDashboardToExcel('mapping'));
     }
+
+    const btnRefreshData = document.getElementById('btn-refresh-data');
+    const refreshStatus = document.getElementById('refresh-status');
+    if (btnRefreshData) {
+        btnRefreshData.addEventListener('click', async () => {
+            btnRefreshData.disabled = true;
+            if (refreshStatus) refreshStatus.textContent = 'Requesting a fresh pull from Snowflake…';
+            try {
+                const res = await fetch('/api/trigger-refresh', { method: 'POST' });
+                if (res.ok) {
+                    if (refreshStatus) {
+                        refreshStatus.textContent = 'Refresh started — this usually takes a minute or two. Reload the page shortly to see updated numbers.';
+                    }
+                } else {
+                    const detail = await res.text().catch(() => '');
+                    if (refreshStatus) refreshStatus.textContent = `Refresh failed to start (${res.status}). ${detail}`.trim();
+                }
+            } catch (err) {
+                if (refreshStatus) refreshStatus.textContent = 'Refresh failed to start — network error, see console.';
+                console.error('Refresh trigger failed', err);
+            } finally {
+                setTimeout(() => { btnRefreshData.disabled = false; }, 10000);
+            }
+        });
+    }
 }
 
 // script.js is now injected dynamically by data-loader.js after the data fetch

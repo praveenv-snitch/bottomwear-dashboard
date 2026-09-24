@@ -1,0 +1,23 @@
+name: Deploy dashboard (Cloudflare Worker)
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy Worker (static site + R2/data API + refresh trigger)
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Pushes GITHUB_PAT to the deployed Worker as a runtime secret (wrangler secret put)
+          # before deploying -- safe to repeat on every push, it just overwrites the same value.
+          secrets: |
+            GITHUB_PAT
+        env:
+          GITHUB_PAT: ${{ secrets.WORKER_GITHUB_PAT }}
