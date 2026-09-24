@@ -1824,4 +1824,11 @@ function initAllocation() {
     }
 }
 
-document.addEventListener('DOMContentLoaded', initAllocation);
+// allocation_script.js is now injected dynamically by data-loader.js after the
+// data fetch resolves, which usually happens after DOMContentLoaded has already
+// fired -- so run immediately if the document is already parsed.
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initAllocation);
+} else {
+    initAllocation();
+}

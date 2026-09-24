@@ -2016,7 +2016,7 @@ function fallbackExportCSV(dataRows, filename) {
     URL.revokeObjectURL(url);
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+function startScriptJs() {
     init();
     const btnExportExcel = document.getElementById('btn-export-excel');
     if (btnExportExcel) {
@@ -2046,4 +2046,13 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnExportMapping) {
         btnExportMapping.addEventListener('click', () => exportDashboardToExcel('mapping'));
     }
-});
+}
+
+// script.js is now injected dynamically by data-loader.js after the data fetch
+// resolves, which usually happens after DOMContentLoaded has already fired --
+// so run immediately if the document is already parsed, otherwise wait for it.
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startScriptJs);
+} else {
+    startScriptJs();
+}

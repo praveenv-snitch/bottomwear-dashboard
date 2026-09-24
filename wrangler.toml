@@ -1,0 +1,11 @@
+name = "bottomwear-dashboard"
+main = "src/worker.js"
+compatibility_date = "2026-09-24"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[r2_buckets]]
+binding = "DASHBOARD_DATA"
+bucket_name = "bottomwear-data"

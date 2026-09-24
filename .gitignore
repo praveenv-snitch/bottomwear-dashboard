@@ -12,3 +12,10 @@ past data/
 PAT*TOKEN*
 *.pem
 *_key.json
+
+# Data files -- generated locally by server_build.py, then uploaded to R2.
+# The Worker serves them from R2, not from this repo.
+/data.js
+/trousers_data.js
+/allocation_data_denims.js
+/allocation_data_trousers.js
