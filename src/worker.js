@@ -1,20 +1,33 @@
-// One Worker, three jobs:
-//  1. Serve the static dashboard (public/) via the ASSETS binding.
+// One Worker, three jobs -- entirely R2-backed, no wrangler/CLI required to deploy:
+// paste this file into the Cloudflare dashboard's Worker editor, bind the
+// "bottomwear-allocation" R2 bucket as DASHBOARD_DATA (Settings -> Bindings), and add a
+// GITHUB_PAT secret (Settings -> Variables and Secrets) once you want the refresh button live.
+//
+//  1. Serve the static dashboard itself -- HTML/CSS/JS -- from R2 objects under the
+//     "site/" prefix (uploaded separately, not part of this script).
 //  2. Serve the Snowflake-sourced datasets from R2 as plain JSON, read by
 //     public/data-loader.js on page load.
-//  3. Relay the "Refresh Data" button's click to a GitHub Actions
-//     workflow_dispatch (wired up once GITHUB_PAT is set as a Worker secret --
-//     not active yet, this route is scaffolding for the next step).
+//  3. Relay the "Refresh Data" button's click to a GitHub Actions workflow_dispatch.
 //
-// Expects R2 objects to be plain JSON (not the "const X = {...};" wrapped
-// format server_build.py writes locally) -- the R2 upload step is responsible
-// for stripping that wrapper before the PUT.
+// Data objects (denims.json etc.) and site objects (site/index.html etc.) are expected to
+// already be plain, ready-to-serve files in R2 -- both get there via a local upload script
+// (r2_upload.py for data, r2_upload_site.py for the site), not from this Worker.
 
 const DATA_KEYS = {
     denims: 'denims.json',
     trousers: 'trousers.json',
     'allocation-denims': 'allocation-denims.json',
     'allocation-trousers': 'allocation-trousers.json',
+};
+
+const CONTENT_TYPES = {
+    '.html': 'text/html; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.ico': 'image/x-icon',
 };
 
 const GITHUB_REPO = 'Kanishk-snitch/bottomwear-dashboard';
@@ -32,7 +45,7 @@ export default {
             return handleTriggerRefresh(env);
         }
 
-        return env.ASSETS.fetch(request);
+        return handleSiteRequest(url, env);
     },
 };
 
@@ -52,6 +65,27 @@ async function handleDataRequest(url, env) {
         headers: {
             'content-type': 'application/json',
             'cache-control': 'no-store',
+        },
+    });
+}
+
+async function handleSiteRequest(url, env) {
+    let path = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\//, '');
+    const key = `site/${path}`;
+
+    const object = await env.DASHBOARD_DATA.get(key);
+    if (!object) {
+        return new Response('Not found', { status: 404 });
+    }
+
+    const dot = path.lastIndexOf('.');
+    const ext = dot === -1 ? '' : path.slice(dot);
+    const contentType = CONTENT_TYPES[ext] || 'application/octet-stream';
+
+    return new Response(object.body, {
+        headers: {
+            'content-type': contentType,
+            'cache-control': 'public, max-age=300',
         },
     });
 }
