@@ -2048,29 +2048,88 @@ function startScriptJs() {
     }
 
     const btnRefreshData = document.getElementById('btn-refresh-data');
-    const refreshStatus = document.getElementById('refresh-status');
     if (btnRefreshData) {
-        btnRefreshData.addEventListener('click', async () => {
-            btnRefreshData.disabled = true;
-            if (refreshStatus) refreshStatus.textContent = 'Requesting a fresh pull from Snowflake…';
-            try {
-                const res = await fetch('/api/trigger-refresh', { method: 'POST' });
-                if (res.ok) {
-                    if (refreshStatus) {
-                        refreshStatus.textContent = 'Refresh started — this usually takes a minute or two. Reload the page shortly to see updated numbers.';
-                    }
-                } else {
-                    const detail = await res.text().catch(() => '');
-                    if (refreshStatus) refreshStatus.textContent = `Refresh failed to start (${res.status}). ${detail}`.trim();
-                }
-            } catch (err) {
-                if (refreshStatus) refreshStatus.textContent = 'Refresh failed to start — network error, see console.';
-                console.error('Refresh trigger failed', err);
-            } finally {
-                setTimeout(() => { btnRefreshData.disabled = false; }, 10000);
-            }
-        });
+        btnRefreshData.addEventListener('click', () => startDataRefresh(btnRefreshData));
     }
+}
+
+// Polls the Worker for the actual GitHub Actions run status instead of a fire-and-forget
+// "started" message, so the button reflects reality: requesting -> refreshing (with an
+// elapsed timer) -> done (auto-reload) or failed (with a reason, and a link to the run).
+async function startDataRefresh(btn) {
+    const label = document.getElementById('btn-refresh-data-label');
+    const setLabel = (text, title) => {
+        if (label) label.textContent = text;
+        btn.title = title || 'Pull fresh Store Health numbers from Snowflake (takes a minute or two)';
+    };
+
+    btn.disabled = true;
+    setLabel('Requesting…');
+
+    const triggeredAt = Date.now() - 5000; // 5s slack for clock skew between browser and GitHub
+    try {
+        const res = await fetch('/api/trigger-refresh', { method: 'POST' });
+        if (!res.ok) {
+            const detail = await res.text().catch(() => '');
+            setLabel('Refresh failed to start', `HTTP ${res.status}: ${detail}`);
+            setTimeout(() => { btn.disabled = false; setLabel('Refresh Data'); }, 6000);
+            return;
+        }
+    } catch (err) {
+        console.error('Refresh trigger failed', err);
+        setLabel('Refresh failed to start', 'Network error -- see browser console.');
+        setTimeout(() => { btn.disabled = false; setLabel('Refresh Data'); }, 6000);
+        return;
+    }
+
+    const startedPolling = Date.now();
+    const maxPollMs = 4 * 60 * 1000; // give up watching after 4 minutes; the run may still finish
+
+    const poll = async () => {
+        const elapsedS = Math.round((Date.now() - startedPolling) / 1000);
+        setLabel(`Refreshing… (${elapsedS}s)`);
+
+        if (Date.now() - startedPolling > maxPollMs) {
+            setLabel('Still running…', 'Taking longer than expected -- check GitHub Actions.');
+            btn.disabled = false;
+            return;
+        }
+
+        let run;
+        try {
+            const res = await fetch('/api/refresh-status');
+            run = await res.json();
+        } catch (err) {
+            console.error('Refresh status check failed', err);
+            setTimeout(poll, 5000);
+            return;
+        }
+
+        if (run.error) {
+            setLabel('Refresh failed to start', run.error === 'not_configured'
+                ? 'GITHUB_PAT secret not set on the Worker yet.' : `GitHub API error (${run.status || ''})`);
+            btn.disabled = false;
+            return;
+        }
+
+        // Ignore a run that predates our own trigger (e.g. a previous manual run still
+        // showing as the latest) -- keep polling until GitHub reflects the one we just fired.
+        const isOurRun = run.created_at && new Date(run.created_at).getTime() >= triggeredAt;
+        if (!isOurRun || run.status !== 'completed') {
+            setTimeout(poll, 5000);
+            return;
+        }
+
+        if (run.conclusion === 'success') {
+            setLabel('Refreshed! Reloading…');
+            setTimeout(() => window.location.reload(), 1200);
+        } else {
+            setLabel('Refresh failed', `Run ${run.conclusion || 'did not succeed'} -- see ${run.html_url || 'GitHub Actions'}.`);
+            btn.disabled = false;
+        }
+    };
+
+    poll();
 }
 
 // script.js is now injected dynamically by data-loader.js after the data fetch

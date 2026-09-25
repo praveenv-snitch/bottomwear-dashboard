@@ -45,6 +45,10 @@ export default {
             return handleTriggerRefresh(env);
         }
 
+        if (url.pathname === '/api/refresh-status') {
+            return handleRefreshStatus(env);
+        }
+
         return handleSiteRequest(url, env);
     },
 };
@@ -87,6 +91,49 @@ async function handleSiteRequest(url, env) {
             'content-type': contentType,
             'cache-control': 'public, max-age=300',
         },
+    });
+}
+
+async function handleRefreshStatus(env) {
+    if (!env.GITHUB_PAT) {
+        return jsonResponse({ error: 'not_configured' }, 501);
+    }
+
+    const ghResponse = await fetch(
+        `https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${REFRESH_WORKFLOW_FILE}/runs?per_page=1`,
+        {
+            headers: {
+                Authorization: `Bearer ${env.GITHUB_PAT}`,
+                Accept: 'application/vnd.github+json',
+                'User-Agent': 'bottomwear-dashboard-worker',
+            },
+        }
+    );
+
+    if (!ghResponse.ok) {
+        return jsonResponse({ error: 'github_api_error', status: ghResponse.status }, 502);
+    }
+
+    const data = await ghResponse.json();
+    const run = data.workflow_runs && data.workflow_runs[0];
+    if (!run) {
+        return jsonResponse({ status: null });
+    }
+
+    // status: queued | in_progress | completed. conclusion (only once completed):
+    // success | failure | cancelled | ...
+    return jsonResponse({
+        status: run.status,
+        conclusion: run.conclusion,
+        created_at: run.created_at,
+        html_url: run.html_url,
+    });
+}
+
+function jsonResponse(body, status = 200) {
+    return new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     });
 }
 

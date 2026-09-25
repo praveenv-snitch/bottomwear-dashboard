@@ -40,6 +40,13 @@
                 </svg>
                 <span>Export Excel</span>
             </button>
+            <button id="btn-refresh-data" class="btn-export-excel" title="Pull fresh Store Health numbers from Snowflake (takes a minute or two)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="23 4 23 10 17 10"></polyline>
+                    <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                </svg>
+                <span id="btn-refresh-data-label">Refresh Data</span>
+            </button>
             <div class="alloc-category-toggle" style="margin: 0;">
                 <button class="alloc-cat-btn active" data-cat="denims" id="btn-denims">Denims</button>
                 <button class="alloc-cat-btn" data-cat="trousers" id="btn-trousers">Trousers</button>
@@ -244,14 +251,6 @@
                 <!-- Store Health table: one expandable row per store -->
                 <div class="sh-table-toolbar">
                     <h3 class="sh-table-title">Store Health</h3>
-                    <button id="btn-refresh-data" class="btn-export-excel" title="Pull fresh Store Health numbers from Snowflake (takes a minute or two)">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                            <polyline points="23 4 23 10 17 10"></polyline>
-                            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
-                        </svg>
-                        <span>Refresh Data</span>
-                    </button>
-                    <span id="refresh-status" class="sh-legend-note" style="margin-left: 8px;"></span>
                     <span class="sh-legend">
                         <span class="sh-legend-label">Full size split</span>
                         <span class="sh-legend-item"><span class="fs-seg fs-seg-ih"></span>In-hand</span>

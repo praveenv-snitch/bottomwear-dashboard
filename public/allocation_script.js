@@ -234,27 +234,33 @@ function updateHeaderRunDate() {
     const cat = activeCatBtn ? activeCatBtn.dataset.cat : 'denims';
 
     let dateStr = '';
+    let timeStr = '';
     if (activePage === 'store-health') {
         // Store Health tab: take date from data.js (STORE_HEALTH_DATA_DENIMS) or trousers_data.js (STORE_HEALTH_DATA_TROUSERS)
-        const healthData = (cat === 'trousers' || cat === 'trouser') 
+        const healthData = (cat === 'trousers' || cat === 'trouser')
             ? (typeof STORE_HEALTH_DATA_TROUSERS !== 'undefined' ? STORE_HEALTH_DATA_TROUSERS : null)
             : (typeof STORE_HEALTH_DATA_DENIMS !== 'undefined' ? STORE_HEALTH_DATA_DENIMS : null);
-        
+
         if (healthData && healthData.run_date) {
             dateStr = healthData.run_date;
+            timeStr = healthData.run_time || '';
         } else if (typeof allocData !== 'undefined' && allocData && allocData.run_date) {
             dateStr = allocData.run_date;
+            timeStr = allocData.run_time || '';
         }
     } else {
         // Other two tabs (Allocation Intelligence & Store Mapping): take date from existing allocation files
         if (typeof allocData !== 'undefined' && allocData && allocData.run_date) {
             dateStr = allocData.run_date;
+            timeStr = allocData.run_time || '';
         } else if (typeof ALLOCATION_DATA !== 'undefined' && ALLOCATION_DATA && ALLOCATION_DATA[cat]) {
             dateStr = ALLOCATION_DATA[cat].run_date;
+            timeStr = ALLOCATION_DATA[cat].run_time || '';
         }
     }
 
-    badge.textContent = dateStr ? `Run: ${dateStr}` : '';
+    // timeStr is blank for any data built before run_time existed -- degrades to date-only.
+    badge.textContent = dateStr ? `Run: ${dateStr}${timeStr ? ' ' + timeStr : ''}` : '';
 }
 
 function loadAllocCategory(cat) {

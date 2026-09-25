@@ -967,8 +967,10 @@ def build_category(spec: CategorySpec, conn=None) -> Optional[dict]:
             } for _, row in group.iterrows()],
         })
 
+    build_time = datetime.now()
     final_data = {
-        "run_date": datetime.now().strftime("%Y-%m-%d"),
+        "run_date": build_time.strftime("%Y-%m-%d"),
+        "run_time": build_time.strftime("%H:%M"),
         "filters": {
             "stores": sorted(df_filters["BRANCH_NAME"].dropna().unique().tolist()),
             "clusters": sorted(df_filters["CLUSTER"].dropna().unique().tolist()),

@@ -39,6 +39,16 @@
     padding: 0;
 }
 
+html {
+    /* The layout was designed and verified at 75% browser zoom -- baking that in here so it
+       looks the same at a viewer's native 100% instead of relying on everyone remembering to
+       zoom out manually. `zoom` (not `transform: scale`) so layout, hit targets and vh/vw
+       units all recompute against the shrunk viewport exactly like real browser zoom does.
+       Supported in Chrome/Edge (this team's browser) and modern Firefox/Safari; unsupported
+       browsers just render at true 100% instead of silently breaking. */
+    zoom: 0.75;
+}
+
 body {
     font-family: 'Inter', sans-serif;
     background-color: var(--bg-color);
