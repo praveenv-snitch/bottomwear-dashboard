@@ -51,14 +51,17 @@ def _strip_js_wrapper(js_text: str, assignment_marker: str) -> str:
 
 
 def main():
-    account_id = os.environ["CLOUDFLARE_ACCOUNT_ID"]
-    bucket = os.environ.get("R2_BUCKET_NAME", "bottomwear-allocation")
+    # .strip() everywhere -- a trailing newline pasted into a GitHub secret (a common
+    # clipboard artifact, e.g. copying a cell out of Excel) otherwise ends up inside the
+    # SigV4 auth header and breaks every request with a cryptic "Invalid header value".
+    account_id = os.environ["CLOUDFLARE_ACCOUNT_ID"].strip()
+    bucket = os.environ.get("R2_BUCKET_NAME", "bottomwear-allocation").strip()
 
     client = boto3.client(
         "s3",
         endpoint_url=f"https://{account_id}.r2.cloudflarestorage.com",
-        aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
-        aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+        aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"].strip(),
+        aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"].strip(),
         region_name="auto",
     )
 
