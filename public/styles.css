@@ -1381,6 +1381,12 @@ tr:nth-child(2) .fs-tooltip-popover::after {
     border-bottom: 2px solid var(--border-color);
     white-space: nowrap;
 }
+
+/* SALES MIX (L30) / OPP SALES MIX wrap to two lines (manual <br> in the markup) instead of
+   forcing a wide single-line header -- frees auto-layout width for CURRENT/FULL SIZE, which
+   need it more now that they also show inv units. No fixed column widths anywhere in this
+   table (pure browser auto-layout), so this is the whole mechanism -- nothing else to tune. */
+.store-health-table th.sh-th-wrap { white-space: normal; line-height: 1.25; }
 .store-health-table thead tr:nth-child(2) th { top: var(--sh-head-row1, 31px); z-index: 2; border-bottom: 2px solid var(--border-color); }
 .store-health-table thead th.main-group-header { text-align: center; font-size: 0.75rem; font-weight: 800; }
 
@@ -1481,6 +1487,10 @@ tr:nth-child(2) .fs-tooltip-popover::after {
    rule above never matched it -- it fell through to the table's blanket #000 rule and
    rendered black instead of the blue every other percentage uses. */
 .fullsize-cell .ms-sub { color: var(--pct-blue); }
+/* Inv units, between the bold opts count and the blue %: deliberately muted/smaller than
+   both, so it reads as a secondary annotation rather than a third number competing for
+   attention. Same "opts · units (pct%)" grammar in both CURRENT and FULL SIZE. */
+.ms-units { font-size: 0.72rem; font-weight: 600; color: var(--ink-soft); line-height: 1.2; }
 
 /* Full size: the count and its inventory share on one line, the composition beneath.
    Two segments, not three -- replenishment is tiny estate-wide, so a third slice merged

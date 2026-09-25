@@ -1291,21 +1291,23 @@ function computeFitMetrics(fit, store) {
     return m;
 }
 
-// A count beside its inventory share. Reading the two together is the point of this tab;
-// side by side rather than stacked keeps the row to a single line.
-function metricStack(count, pctText) {
+// A count beside its inventory units and inventory share. All three stay on one line --
+// "opts · inv units (inv %)" -- rather than stacked, so adding units never grows row height.
+function metricStack(count, invUnits, pctText) {
     const main = count === null
         ? '<span class="val-missing" title="Not extracted">' + MISSING_TEXT + '</span>'
         : count.toLocaleString();
-    return '<div class="metric-stack"><span class="ms-main">' + main +
-           '</span><span class="ms-sub">' + wrapPct(pctText) + '</span></div>';
+    const units = invUnits === null
+        ? '' : '<span class="ms-units">· ' + invUnits.toLocaleString() + '</span>';
+    return '<div class="metric-stack"><span class="ms-main">' + main + '</span>' +
+           units + '<span class="ms-sub">' + wrapPct(pctText) + '</span></div>';
 }
 
 // Full-size total plus an I/H / REP / FRESH stacked bar.
 // atStore + replenishment + fresh === actualFullSize (a clean partition; asserted below).
 function fullSizeCell(m) {
     const total = m.actualFullSize;
-    if (total === null) return metricStack(null, MISSING_TEXT);
+    if (total === null) return metricStack(null, null, MISSING_TEXT);
 
     // Two segments, not three: replenishment is tiny estate-wide, so a third slice merged
     // into the others and read as noise. The bar answers "how much of this is sellable
@@ -1331,8 +1333,11 @@ function fullSizeCell(m) {
                m.atStore.toLocaleString() + ' \u00b7 ' + m.replenishment.toLocaleString() +
                ' \u00b7 ' + m.fresh.toLocaleString() + '</span>';
     }
+    const unitsSpan = m.fullSizeInv === null
+        ? '' : '<span class="ms-units">· ' + m.fullSizeInv.toLocaleString() + '</span>';
     return '<div class="fullsize-cell">' +
            '<span class="ms-main">' + total.toLocaleString() + '</span>' +
+           unitsSpan +
            '<span class="ms-sub">' + wrapPct(m.fullSizeInvPct) + '</span>' +
            bar + note +
            '</div>';
@@ -1393,7 +1398,7 @@ function sharedMetricCells(m) {
            '<td class="num-cell">' + catMixCell + '</td>' +
            '<td class="num-cell">' + salesMixCell + '</td>' +
            '<td class="num-cell">' + oppSalesMixCell + '</td>' +
-           '<td class="num-cell col-divider">' + metricStack(m.currentOptions, m.currentInvPct) + '</td>' +
+           '<td class="num-cell col-divider">' + metricStack(m.currentOptions, m.currentInv, m.currentInvPct) + '</td>' +
            '<td class="num-cell col-divider">' + fullSizeCell(m) + '</td>' +
            SH_DEPTH_TIERS.map(function (t) { return depthCell(m['gt' + t], t); }).join('') +
            '<td class="num-cell col-divider"' +
