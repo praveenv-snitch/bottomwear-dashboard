@@ -733,9 +733,11 @@ function renderPanelO(filteredStores) {
     let totalFullSizeGT12 = 0;
     let totalFullSizeGT16 = 0;
     let totalGapFit = 0;
-    // Gap (Fit) Inv Delta: gapMix% x CAT_MIX x BASE_STOCK per (store, fit), clamped at 0 and
-    // summed -- the engine's own NEED_RAW multiplier, at the same grain Gap (Fit) itself sums
-    // at. Signed per-row values still show on the table; only this KPI sum excludes negatives.
+    // Gap (Fit) Inv Delta: gapMix% x BASE_STOCK per (store, fit), clamped at 0 and summed --
+    // the engine's own NEED_RAW multiplier, at the same grain Gap (Fit) itself sums at. The
+    // `x CAT_MIX` here was removed on 2026-09-25: gapMix became a share of the whole store
+    // and already carries CAT_MIX inside it, so multiplying again double-counted it. Signed
+    // per-row values still show on the table; only this KPI sum excludes negatives.
     let totalFitInvDeltaUnits = 0;
 
     let totalMocStore = 0;
@@ -849,9 +851,8 @@ function renderPanelO(filteredStores) {
             totalGapFit += Math.max(0, ideal - fullSize);
 
             const fitGapMix = num(fit.gapMix);
-            const fitCatMix = num(fit.catMix); // store-level CAT_MIX, repeated per fit row
-            if (fitGapMix !== null && fitCatMix !== null) {
-                const fitInvDeltaUnits = (fitGapMix / 100) * fitCatMix * (store.storeTotalBaseStock || 0);
+            if (fitGapMix !== null) {
+                const fitInvDeltaUnits = (fitGapMix / 100) * (store.storeTotalBaseStock || 0);
                 totalFitInvDeltaUnits += Math.max(0, fitInvDeltaUnits);
             }
 
@@ -1283,15 +1284,17 @@ function computeFitMetrics(fit, store) {
     m.currentInvPct  = fmtPct(m.currentInv, m.catCurrentInvGuarded);
     m.fullSizeInvPct = fmtPct(m.fullSizeInv, m.catFullSizeInvGuarded);
 
-    // Inv Delta in units: gapMix% applied to CAT_MIX x BASE_STOCK (the store's own category
-    // base stock -- the engine's own NEED_RAW multiplier). Note this uses the STORE-level
-    // CAT_MIX, not this fit's META_MIX (m.catMix above) -- the engine multiplies its per-fit
-    // gap by the category's base stock, not the fit's own slice of it. Signed -- an
-    // oversupplied fit shows a real negative, matching the Gap (Fit) KPI's sub-line, which
-    // clamps only when summing, not here.
-    const storeCatMix = firstFitValue(store.fits, 'catMix');
-    m.deltaUnits = (m.delta === null || storeCatMix === null)
-        ? null : Math.round((m.delta / 100) * storeCatMix * (num(store.storeTotalBaseStock) || 0));
+    // Inv Delta in units: gapMix% applied to BASE_STOCK, mirroring the engine's NEED_RAW.
+    //
+    // The `x CAT_MIX` that used to sit here was REMOVED on 2026-09-25 and must not come back.
+    // gapMix is now a share of the WHOLE STORE, not of the category -- CAT_MIX is already
+    // inside it (server_build.py's META_TARGET_MIX term), exactly as the engine's TARGET_MIX
+    // carries it. Multiplying again here would apply CAT_MIX twice and under-count the units
+    // by a factor of ~0.18. Same reasoning as the Gap (Fit) KPI sub-line in renderPanelO.
+    //
+    // Signed -- an oversupplied fit shows a real negative; only the KPI sum clamps.
+    m.deltaUnits = m.delta === null
+        ? null : Math.round((m.delta / 100) * (num(store.storeTotalBaseStock) || 0));
     return m;
 }
 
@@ -1791,10 +1794,10 @@ function storeHealthStoreSheet() {
             'Depth Target': xv(m.depth),
             'Current Options': xv(m.currentOptions),
             'Current Inv': xv(m.currentInv),
-            'Current Inv % of Store': pctNumber(m.currentInv, m.storeTotalInv),
+            'Current Inv % of Store (ex-longtail)': pctNumber(m.currentInv, m.storeTotalInv),
             'Full Size Options': xv(m.actualFullSize),
             'Full Size Inv': xv(m.fullSizeInv),
-            'Full Size Inv % of Store': pctNumber(m.fullSizeInv, m.storeTotalInv),
+            'Full Size Inv % of Store (ex-longtail)': pctNumber(m.fullSizeInv, m.storeTotalInv),
             'In-Hand Options': xv(m.atStore),
             'Replenishment Options': xv(m.replenishment),
             'Fresh Options': xv(m.fresh)
@@ -1803,7 +1806,7 @@ function storeHealthStoreSheet() {
         row['Option Gap (MOC - Full Size)'] = xv(m.optionGap);
         row['Delta %'] = xv(m.delta);
         row['Inv Delta (Units)'] = xv(m.deltaUnits);
-        row['Store Total Inv'] = xv(m.storeTotalInv);
+        row['Store Total Inv (ex-longtail)'] = xv(m.storeTotalInv);
         return row;
     });
 }
@@ -1832,10 +1835,10 @@ function storeHealthFitSheet() {
                 'Ideal Options': xv(fm.moc),
                 'Current Options': xv(fm.currentOptions),
                 'Current Inv': xv(fm.currentInv),
-                'Current Inv % of Store': pctNumber(fm.currentInv, fm.storeTotalInv),
+                'Current Inv % of Store (ex-longtail)': pctNumber(fm.currentInv, fm.storeTotalInv),
                 'Full Size Options': xv(fm.actualFullSize),
                 'Full Size Inv': xv(fm.fullSizeInv),
-                'Full Size Inv % of Store': pctNumber(fm.fullSizeInv, fm.storeTotalInv),
+                'Full Size Inv % of Store (ex-longtail)': pctNumber(fm.fullSizeInv, fm.storeTotalInv),
                 'In-Hand Options': xv(fm.atStore),
                 'Replenishment Options': xv(fm.replenishment),
                 'Fresh Options': xv(fm.fresh)

@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Snitch — Bottomwear Analytics</title>
-    <link rel="stylesheet" href="styles.css?v=20260924a">
+    <link rel="stylesheet" href="styles.css?v=20260925a">
 </head>
 
 <body>
@@ -269,11 +269,11 @@
                                     <th rowspan="2" class="sortable-col" data-col="catMix" title="Ideal category share of the store, from the V2 ideal table">CAT MIX<span class="sort-icon"></span></th>
                                     <th rowspan="2" class="sh-th-wrap sortable-col" data-col="salesMixL30" title="Category's share of the store's total last-30-day sales across all categories (CAT_SALES_30D / STORE_TOTAL_SALES_30D), from OFFLINE_MASTER.SALES_LAST_30_DAYS">SALES MIX<br>(L30)<span class="sort-icon"></span></th>
                                     <th rowspan="2" class="sh-th-wrap sortable-col" data-col="oppSalesMixCat" title="Recency-weighted blend of Sales Mix across 7/15/30-day windows (60/25/15), from OFFLINE_MASTER.SALES_LAST_7_DAYS / SALES_LAST_15_DAYS / SALES_LAST_30_DAYS. This is the OPP_SALES_MIX_CAT term Delta % is built from -- averaged with Cat Mix, then compared to actual Full Size Inv Mix.">OPP SALES<br>MIX<span class="sort-icon"></span></th>
-                                    <th rowspan="2" class="col-divider sortable-col" data-col="currentOptions" title="Options present with any stock (no size test), the raw inventory units behind that count, and their share of total store inventory">CURRENT<span class="sort-icon"></span><span class="col-sub-label">OPTS &middot; INV (%)</span></th>
-                                    <th rowspan="2" class="col-divider sortable-col" data-col="actualFullSize" title="Full size = 3 of 4 core sizes and 4 of 6 total sizes present, counting physical + JIT. Bar splits in-hand / replenishment / fresh.">FULL SIZE<span class="sort-icon"></span><span class="col-sub-label">OPTS &middot; INV (%)</span></th>
+                                    <th rowspan="2" class="col-divider sortable-col" data-col="currentOptions" title="Options present with any stock (no size test), the raw inventory units behind that count, and their share of total store inventory. Store rows divide by the store total EXCLUDING long tail (sunglasses, bags, shoes, perfumes, luggage, inner wear, accessories, belts); fit rows divide by the category total.">CURRENT<span class="sort-icon"></span><span class="col-sub-label">OPTS &middot; INV (%)</span></th>
+                                    <th rowspan="2" class="col-divider sortable-col" data-col="actualFullSize" title="Full size = 3 of 4 core sizes and 4 of 6 total sizes present, counting physical + JIT. Bar splits in-hand / replenishment / fresh. Store rows divide by the store total EXCLUDING long tail; fit rows divide by the category total.">FULL SIZE<span class="sort-icon"></span><span class="col-sub-label">OPTS &middot; INV (%)</span></th>
                                     <th colspan="4" class="col-divider main-group-header" title="Full size options by inventory depth">DEPTH<span class="col-sub-label">OPTS</span></th>
                                     <th rowspan="2" class="col-divider sortable-col" data-col="optionGap" title="MOC minus total full size options, floored at 0">GAP<span class="sort-icon"></span><span class="col-sub-label">OPTS</span></th>
-                                    <th rowspan="2" class="col-divider sortable-col" data-col="delta" title="Inv Delta units (gapMix% x this row's own Base Stock share) beside the blended ideal-vs-actual category share, in percentage points. Signed -- an oversupplied row shows a real negative.">DELTA<span class="sort-icon"></span><span class="col-sub-label">UNITS (&Delta;%)</span></th>
+                                    <th rowspan="2" class="col-divider sortable-col" data-col="delta" title="Inv Delta units (gap% x Base Stock) beside the gap between the blended ideal share and the actual full-size share, in percentage points. Both store and fit rows are now shares of the WHOLE STORE (long tail excluded from the store total), so fit rows sum toward the store row. Signed -- an oversupplied row shows a real negative.">DELTA<span class="sort-icon"></span><span class="col-sub-label">UNITS (&Delta;%)</span></th>
                                 </tr>
                                 <tr>
                                     <th class="col-divider sortable-col" data-col="gt4">&gt;4<span class="sort-icon"></span></th>
@@ -632,8 +632,8 @@
     </div>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-    <script src="eligible_stores.js?v=20260924a"></script>
-    <script src="data-loader.js?v=20260924a"></script>
+    <script src="eligible_stores.js?v=20260925a"></script>
+    <script src="data-loader.js?v=20260925a"></script>
 </body>
 
 </html>

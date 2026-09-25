@@ -92,6 +92,20 @@ SALES_WINDOWS = (7, 15, 30)
 # Opportunity sales mix weights: recency-weighted 7/15/30 day blend. A business rule.
 OPP_SALES_WEIGHTS = {7: 0.60, 15: 0.25, 30: 0.15}
 
+# Long-tail categories: carried in the store, but not part of the apparel assortment the
+# category mix plans against, so they are removed from every STORE-LEVEL denominator (total
+# inventory and total sales). Leaving them in would dilute both the category's realised sales
+# share and its realised inventory share -- Perfumes alone is ~5% of a store's L30 sales.
+# Business decision (Kanishk, 2026-09-25): the seven named long-tail categories plus BELTS,
+# which carries more inventory than SUNGLASSES. Small residual categories (Boxers, Pyjamas,
+# Co-ords, Blazers, Chinos, blank) deliberately stay IN the store total.
+# Kept byte-identical to bottomwear_v2_engine.LONGTAIL_CATEGORIES -- the engine and this
+# builder must divide by the same store total or the dashboard stops previewing the engine.
+# OFFLINE_MASTER.NEW_CATEGORY is free text and Title Cased, hence UPPER(TRIM(...)).
+LONGTAIL_CATEGORIES = (
+    "SUNGLASSES", "BAGS", "SHOES", "PERFUMES", "LUGGAGE", "INNER WEAR", "ACCESSORIES", "BELTS",
+)
+
 # Jeans fit taxonomy. BARREL is normalised but held out of every metric (business hold).
 JEANS_FITS = (
     "BAGGY", "LOOSE", "FLARED", "CARROT", "SLIM",
@@ -353,6 +367,7 @@ TROUSERS = CategorySpec(
 
 def build_store_query(spec: CategorySpec) -> str:
     excl_branches = _quote_list(EXCLUDED_BRANCH_CODES)
+    longtail_categories = _quote_list(LONGTAIL_CATEGORIES)
     # Rendered as the last column of the ideal SELECT, so it carries its own leading comma
     # rather than a trailing one (which would leave a dangling comma before FROM).
     options_col = (
@@ -486,12 +501,18 @@ def build_store_query(spec: CategorySpec) -> str:
         SELECT S.BRANCH_CODE, AF.FIT_NAME
         FROM STORE_SCOPE S CROSS JOIN ACTIVE_FITS AF
     ),{metafields_cte}
+    -- Store-level denominators. Every category the store carries EXCEPT long tail (see
+    -- LONGTAIL_CATEGORIES), and deliberately no SKU exclusion: the standing rule is that a
+    -- store-level denominator is a genuine store total, so plus-size and MP stay in here even
+    -- though they are excluded from every numerator. Only long tail is removed, because it is
+    -- not part of the assortment the category mix plans against.
     STORE_TOTALS AS (
         SELECT
             BRANCH_CODE,
             {sales_store},
             SUM(COALESCE(INVENTORY, 0) + COALESCE(JIT_QTY, 0)) AS STORE_TOTAL_INV
         FROM SNITCH_DB.MAPLEMONK.OFFLINE_MASTER
+        WHERE UPPER(TRIM(NEW_CATEGORY)) NOT IN ({longtail_categories})
         GROUP BY 1
     ),
     FIT_TOTALS AS (
@@ -839,7 +860,27 @@ def build_category(spec: CategorySpec, conn=None) -> Optional[dict]:
     df["CAT_FULL_SIZE_INV_MIX"] = _mix("CAT_FULL_SIZE_INV_GUARDED", "STORE_TOTAL_INV")
 
     # Percentage-point gap between the blended ideal share and the actual full-size share.
-    df["GAP_MIX"] = (((df["OPP_SALES_MIX_FIT"] + df["META_MIX"]) / 2) - df["FIT_FULL_SIZE_INV_MIX"]) * 100
+    #
+    # DELTA is store-level and its formula is unchanged -- every term was already a share of
+    # the store. It moves only because its denominators (STORE_TOTAL_*) now exclude long tail.
+    #
+    # GAP_MIX changed shape on 2026-09-25 (Kanishk): it used to be a within-category gap
+    # (fit's share OF THE CATEGORY vs the category's own ideal). It is now a share OF THE
+    # WHOLE STORE, so each of the three terms carries its own category share -- the planned
+    # side uses the ideal table's CAT_MIX, the two realised sides use the store's own realised
+    # category shares. This is the engine's TARGET_MIX, in percentage points:
+    #
+    #   GAP_MIX = ((META_MIX x CAT_MIX) + (OPP_FIT x OPP_CAT))/2 - (INV_FIT x INV_CAT)
+    #
+    # Consequence, deliberate and worth knowing when reading the column: the level of GAP_MIX
+    # is now sensitive to the gap between planned CAT_MIX and realised category share, which
+    # the old within-category form cancelled out. Also note GAP_MIX is now on the same basis
+    # as DELTA -- the fit rows of a store sum toward the store's own DELTA rather than to a
+    # separate category-scoped total.
+    df["META_TARGET_MIX"] = df["META_MIX"] * df["CAT_MIX"]
+    df["OPP_TARGET_MIX"] = df["OPP_SALES_MIX_FIT"] * df["OPP_SALES_MIX_CAT"]
+    df["FIT_FULL_SIZE_INV_MIX_STORE"] = df["FIT_FULL_SIZE_INV_MIX"] * df["CAT_FULL_SIZE_INV_MIX"]
+    df["GAP_MIX"] = (((df["META_TARGET_MIX"] + df["OPP_TARGET_MIX"]) / 2) - df["FIT_FULL_SIZE_INV_MIX_STORE"]) * 100
     df["DELTA"] = (((df["OPP_SALES_MIX_CAT"] + df["CAT_MIX"]) / 2) - df["CAT_FULL_SIZE_INV_MIX"]) * 100
 
     stores = []
