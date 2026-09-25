@@ -16,7 +16,7 @@ Needs (env vars -- never hardcode these):
   CLOUDFLARE_ACCOUNT_ID
   R2_ACCESS_KEY_ID
   R2_SECRET_ACCESS_KEY
-  R2_BUCKET_NAME (optional, defaults to "bottomwear-data")
+  R2_BUCKET_NAME (optional, defaults to "bottomwear-allocation")
 """
 
 import json
@@ -52,7 +52,7 @@ def _strip_js_wrapper(js_text: str, assignment_marker: str) -> str:
 
 def main():
     account_id = os.environ["CLOUDFLARE_ACCOUNT_ID"]
-    bucket = os.environ.get("R2_BUCKET_NAME", "bottomwear-data")
+    bucket = os.environ.get("R2_BUCKET_NAME", "bottomwear-allocation")
 
     client = boto3.client(
         "s3",

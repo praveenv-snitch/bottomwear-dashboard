@@ -8,4 +8,4 @@ binding = "ASSETS"
 
 [[r2_buckets]]
 binding = "DASHBOARD_DATA"
-bucket_name = "bottomwear-data"
+bucket_name = "bottomwear-allocation"
