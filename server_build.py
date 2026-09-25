@@ -886,6 +886,10 @@ def build_category(spec: CategorySpec, conn=None) -> Optional[dict]:
                 # (FIT_SALES_30D / CAT_SALES_30D). Same fit-normalization taxonomy as the
                 # allocation engine's normalize_fit (see jeans_fit_case/trousers_fit_case).
                 "salesMixL30": _opt_num(row, "FIT_SALES_MIX_30D"),
+                # Recency-weighted 60/25/15 blend of the fit's 7/15/30-day sales mix -- the
+                # OPP_SALES_MIX_FIT term Gap Mix is built from. Same key name as the store dict's
+                # oppSalesMixCat (like salesMixL30 above), different underlying source per grain.
+                "oppSalesMixCat": _opt_num(row, "OPP_SALES_MIX_FIT"),
                 "currentInvStd": _req_int(row, "FIT_CURRENT_INV_STD"),
                 "fullSizeInvStd": full_size_inv,
                 "atStoreInvStd": at_store_inv,

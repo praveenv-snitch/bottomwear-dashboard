@@ -1264,6 +1264,10 @@ function computeFitMetrics(fit, store) {
         depth:          null,
         // Fit's share of its category's last-30-day sales at this store (FIT_SALES_MIX_30D).
         salesMixL30:    num(fit ? fit.salesMixL30 : null),
+        // Recency-weighted blend (OPP_SALES_MIX_FIT) -- the driver behind Gap Mix, same as
+        // oppSalesMixCat is behind Delta at store level. Was previously left unset here, so
+        // this rendered "undefined * 100" -> NaN% on every fit row.
+        oppSalesMixCat: num(fit ? fit.oppSalesMixCat : null),
         delta:          num(fit ? fit.gapMix : null),       // fit-within-category analogue of store delta
         storeTotalInv:  num(store.storeTotalInv),
         // Category totals (already plus+MP excluded, includes the Others bucket) -- the
