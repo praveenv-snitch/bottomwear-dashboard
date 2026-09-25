@@ -486,6 +486,12 @@ async function init() {
     }
 
     window.addEventListener('resize', sizeStoreHealthTable);
+    // Google Fonts (Inter) loads async; if it swaps in after the first measurement, row/
+    // header heights shift and the table's computed max-height goes stale. Re-measure once
+    // it's actually settled rather than leaving a gap until the next manual resize.
+    if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(sizeStoreHealthTable).catch(() => {});
+    }
 
     // Sortable column headers. These are now the only sort control on this tab.
     // Show the default sort (delta, descending) rather than leaving it implicit.
@@ -1468,7 +1474,12 @@ function sizeStoreHealthTable() {
     }
 
     const top = wrap.getBoundingClientRect().top;
-    const available = window.innerHeight - top - 16;
+    // Both measurements come from getBoundingClientRect() (not window.innerHeight) so they're
+    // guaranteed to be in the same coordinate space -- mixing the two left a stale gap under
+    // the table whenever the page runs under a non-1 CSS zoom (see styles.css `html { zoom }`),
+    // since window.innerHeight isn't reliably kept in lockstep with getBoundingClientRect().
+    const viewportHeight = document.documentElement.getBoundingClientRect().height;
+    const available = viewportHeight - top - 16;
     // Floor so the table never degenerates to a sliver when the fit-breakdown drawer is
     // open; #panel-a scrolls, so overflowing the viewport there is fine.
     wrap.style.maxHeight = Math.max(360, Math.round(available)) + 'px';
