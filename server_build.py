@@ -679,6 +679,33 @@ def _load_snowflake_settings(config_path):
     return {key: value for key, value in settings.items() if key in allowed}
 
 
+def _load_private_key_bytes():
+    """DER-encoded PKCS8 bytes for key-pair auth, built from SNOWFLAKE_PRIVATE_KEY (the raw
+    PEM text, optionally passphrase-protected via SNOWFLAKE_PRIVATE_KEY_PASSPHRASE).
+
+    Returns None if that env var isn't set, so password/externalbrowser auth via
+    _load_snowflake_settings above still works completely unchanged for local runs.
+    snowflake.connector.connect() wants the key as decoded DER bytes, not raw PEM text, so
+    this does the PEM-parse -> DER-serialize step the connector itself doesn't do for you.
+    """
+    pem_text = os.getenv("SNOWFLAKE_PRIVATE_KEY")
+    if not pem_text:
+        return None
+
+    from cryptography.hazmat.primitives import serialization
+
+    passphrase = os.getenv("SNOWFLAKE_PRIVATE_KEY_PASSPHRASE") or None
+    private_key = serialization.load_pem_private_key(
+        pem_text.encode("utf-8"),
+        password=passphrase.encode("utf-8") if passphrase else None,
+    )
+    return private_key.private_bytes(
+        encoding=serialization.Encoding.DER,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+
+
 def get_snowflake_conn():
     """One connection attempt, no retry, read-only.
 
@@ -686,14 +713,23 @@ def get_snowflake_conn():
     engine uses, one directory above this repo -- unchanged from before.
     In CI: that path doesn't exist on the runner (only this repo is checked out), so every
     setting comes from environment variables (GitHub Actions secrets) instead -- see
-    SNOWFLAKE_SETTING_ENV above. Either path never inlines a secret into this source file.
+    SNOWFLAKE_SETTING_ENV above. The CI service account uses key-pair auth (no Duo): if
+    SNOWFLAKE_PRIVATE_KEY is set, it takes over from any password/authenticator setting.
+    No path ever inlines a secret into this source file.
     """
     import snowflake.connector
 
     config_path = os.path.abspath(os.path.join(HERE, "..", "snowflake_config.json"))
     settings = _load_snowflake_settings(config_path)
+
+    private_key_bytes = _load_private_key_bytes()
+    if private_key_bytes:
+        settings["private_key"] = private_key_bytes
+        settings.pop("password", None)
+        settings.pop("authenticator", None)
+
     # One attempt, no retry. A failure here is surfaced, not retried -- repeated attempts
-    # mean repeated Duo pushes (or, for the CI service account, repeated auth-failure noise).
+    # mean repeated Duo pushes (not applicable to the CI service account, but still the rule).
     return snowflake.connector.connect(**settings)
 
 
