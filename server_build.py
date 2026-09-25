@@ -494,18 +494,6 @@ def build_store_query(spec: CategorySpec) -> str:
         FROM SNITCH_DB.MAPLEMONK.OFFLINE_MASTER
         GROUP BY 1
     ),
-    -- Whole-catalog, no category filter, no SKU exclusion -- a store-level metric's
-    -- denominator is a genuine store total. Mirrors STORE_TOTALS' shape, adds only the
-    -- full-size qualification (the same predicate the per-fit full-size columns use).
-    STORE_FULL_SIZE_TOTALS AS (
-        SELECT
-            BRANCH_CODE,
-            SUM(CASE WHEN {full_size_predicate("OM", include_jit=True)}
-                     THEN {size_units_expr("OM", include_jit=True, physical=True)} ELSE 0 END)
-                AS STORE_TOTAL_FULL_SIZE_INV
-        FROM SNITCH_DB.MAPLEMONK.OFFLINE_MASTER OM
-        GROUP BY 1
-    ),
     FIT_TOTALS AS (
         SELECT
             OM.BRANCH_CODE,
@@ -553,7 +541,6 @@ def build_store_query(spec: CategorySpec) -> str:
         DM.STORE_DEPTH,
         {sales_passthrough}
         COALESCE(ST.STORE_TOTAL_INV, 0) AS STORE_TOTAL_INV,
-        COALESCE(SFST.STORE_TOTAL_FULL_SIZE_INV, 0) AS STORE_TOTAL_FULL_SIZE_INV,
         COALESCE(CFT.CAT_CURRENT_INV_GUARDED, 0) AS CAT_CURRENT_INV_GUARDED,
         COALESCE(CFT.CAT_FULL_SIZE_INV_GUARDED, 0) AS CAT_FULL_SIZE_INV_GUARDED,
         {cat_fit_totals_passthrough},
@@ -564,7 +551,6 @@ def build_store_query(spec: CategorySpec) -> str:
     LEFT JOIN ideal I
         ON G.BRANCH_CODE = I.BRANCH_CODE AND G.FIT_NAME = UPPER(I.META1)
     LEFT JOIN STORE_TOTALS ST ON G.BRANCH_CODE = ST.BRANCH_CODE
-    LEFT JOIN STORE_FULL_SIZE_TOTALS SFST ON G.BRANCH_CODE = SFST.BRANCH_CODE
     LEFT JOIN CATEGORY_FIT_TOTALS CFT ON G.BRANCH_CODE = CFT.BRANCH_CODE
     LEFT JOIN OTHERS_TOTALS OT ON G.BRANCH_CODE = OT.BRANCH_CODE
     LEFT JOIN STORE_MAP SM ON G.BRANCH_CODE = SM.BRANCH_CODE
@@ -839,11 +825,18 @@ def build_category(spec: CategorySpec, conn=None) -> Optional[dict]:
     )
 
     # Delta/Gap Mix compare the ideal target against FULL-SIZE inventory share, not current
-    # (raw) inventory share -- matches the allocation engine's FULL_OPTION_INV_MIX. Both
-    # numerator/denominator here are already plus+MP(+BARREL, via CATEGORY_FIT_TOTALS)
-    # excluded where the rule requires it.
+    # (raw) inventory share -- matches the allocation engine's FULL_OPTION_INV_MIX.
+    #
+    # CAT_FULL_SIZE_INV_MIX's denominator is STORE_TOTAL_INV -- the store's whole current
+    # inventory, same denominator the dashboard's own displayed "Full Size Inv %" column uses
+    # (script.js: m.fullSizeInvPct = fmtPct(m.fullSizeInv, m.storeTotalInv)). This used to
+    # divide by a separate STORE_TOTAL_FULL_SIZE_INV instead (removed 2026-09-25) -- a
+    # different, unexported, store-level full-size-only total that (a) didn't match what was
+    # shown on screen at all, so Delta could never be sanity-checked against the row's own
+    # Full Size Inv % next to it, and (b) had no plus+MP exclusion on it (unlike this
+    # numerator, which does), an apples-to-oranges mismatch on top of being the wrong concept.
     df["FIT_FULL_SIZE_INV_MIX"] = _mix("FIT_FULL_SIZE_INV_STD", "CAT_FULL_SIZE_INV_GUARDED")
-    df["CAT_FULL_SIZE_INV_MIX"] = _mix("CAT_FULL_SIZE_INV_GUARDED", "STORE_TOTAL_FULL_SIZE_INV")
+    df["CAT_FULL_SIZE_INV_MIX"] = _mix("CAT_FULL_SIZE_INV_GUARDED", "STORE_TOTAL_INV")
 
     # Percentage-point gap between the blended ideal share and the actual full-size share.
     df["GAP_MIX"] = (((df["OPP_SALES_MIX_FIT"] + df["META_MIX"]) / 2) - df["FIT_FULL_SIZE_INV_MIX"]) * 100
