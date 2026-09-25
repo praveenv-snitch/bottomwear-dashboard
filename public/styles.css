@@ -440,6 +440,9 @@ body {
     grid-row: 2;
     overflow-y: auto;
     padding: 0.25rem;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
 }
 
 .light-panel {
@@ -1333,12 +1336,23 @@ tr:nth-child(2) .fs-tooltip-popover::after {
 .sh-legend-item { display: flex; align-items: center; gap: 0.35rem; }
 .sh-legend-item .fs-seg { width: 16px; height: 9px; border-radius: 2px; display: inline-block; }
 
-/* ── The table ── */
-.store-health-table-container { width: 100%; }
+/* ── The table ──
+   Flex-grows to fill whatever's left of #panel-a below the KPI cards + toolbar, instead of
+   a JS-computed max-height in px -- that JS math mixed window.innerHeight with
+   getBoundingClientRect(), which don't reliably agree under a page-level CSS zoom (see
+   `html { zoom }` above) and left a stale gap under the table. Flexbox needs no px math at
+   all, so it can't drift out of sync with zoom, font-load reflow, or anything else. */
+.store-health-table-container {
+    width: 100%;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
 .store-health-table-wrap {
+    flex: 1 1 auto;
+    min-height: 360px; /* same floor sizeStoreHealthTable() used to enforce in JS */
     overflow: auto;
-    /* Replaced at runtime by sizeStoreHealthTable(); this is only a pre-measure floor. */
-    max-height: calc(100vh - 290px);
     border: 1px solid var(--border-color);
     border-radius: 8px;
     background: var(--panel-bg);

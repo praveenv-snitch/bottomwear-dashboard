@@ -1457,9 +1457,9 @@ let storeHealthSortCol = null;
 let storeHealthSortDir = -1;
 let storeHealthSearch = '';
 
-// The table's height and its sticky offsets were hard-coded (calc(100vh - 290px), top:31px,
-// top:62px) against a layout that has since changed twice. Measure them instead, so the
-// table always fills the space actually available and the sticky rows always sit flush.
+// The table's sticky header offsets were hard-coded (top:31px, top:62px) against a layout
+// that has since changed twice. Measure them instead, so the sticky rows always sit flush.
+// (The table's overall height is CSS flex now, not computed here -- see styles.css.)
 function sizeStoreHealthTable() {
     const wrap = document.querySelector('.store-health-table-wrap');
     const table = document.querySelector('.store-health-table');
@@ -1473,16 +1473,10 @@ function sizeStoreHealthTable() {
         table.style.setProperty('--sh-head-total', (h1 + h2) + 'px');
     }
 
-    const top = wrap.getBoundingClientRect().top;
-    // Both measurements come from getBoundingClientRect() (not window.innerHeight) so they're
-    // guaranteed to be in the same coordinate space -- mixing the two left a stale gap under
-    // the table whenever the page runs under a non-1 CSS zoom (see styles.css `html { zoom }`),
-    // since window.innerHeight isn't reliably kept in lockstep with getBoundingClientRect().
-    const viewportHeight = document.documentElement.getBoundingClientRect().height;
-    const available = viewportHeight - top - 16;
-    // Floor so the table never degenerates to a sliver when the fit-breakdown drawer is
-    // open; #panel-a scrolls, so overflowing the viewport there is fine.
-    wrap.style.maxHeight = Math.max(360, Math.round(available)) + 'px';
+    // Height itself is handled by CSS flex (#panel-a / .store-health-table-container /
+    // .store-health-table-wrap in styles.css) -- no px math here, so it can't drift out of
+    // sync with page zoom, font-load reflow, or anything else the old JS-computed
+    // max-height was vulnerable to. Only the sticky header row offsets above still need JS.
 }
 
 function renderPanelA(filteredStores) {
