@@ -1828,6 +1828,7 @@ function storeHealthFitSheet() {
                 'Fit': fitName,
                 'Meta Mix %': fm.catMix === null ? '' : Math.round(fm.catMix * 1000) / 10,
                 'Sales Mix (L30) %': fm.salesMixL30 === null ? '' : Math.round(fm.salesMixL30 * 1000) / 10,
+                'Opp Sales Mix %': fm.oppSalesMixCat === null ? '' : Math.round(fm.oppSalesMixCat * 1000) / 10,
                 'Ideal Options': xv(fm.moc),
                 'Current Options': xv(fm.currentOptions),
                 'Current Inv': xv(fm.currentInv),
