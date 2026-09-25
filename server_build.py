@@ -935,6 +935,11 @@ def build_category(spec: CategorySpec, conn=None) -> Optional[dict]:
             # (CAT_SALES_30D / STORE_TOTAL_SALES_30D). Store-level, like CAT_MIX -- same value
             # repeated on every fit row, read once here.
             "salesMixL30": _opt_num(first, "CAT_SALES_MIX_30D"),
+            # Recency-weighted 60/25/15 blend of the 7/15/30-day sales mix -- the exact
+            # OPP_SALES_MIX_CAT term DELTA is built from (see the DELTA formula above).
+            # Previously computed and discarded; exposed here so Delta's driver is visible,
+            # not just its output. Store-level, like CAT_MIX/salesMixL30.
+            "oppSalesMixCat": _opt_num(first, "OPP_SALES_MIX_CAT"),
             "storeTotalInv": _req_int(first, "STORE_TOTAL_INV"),
             # New denominators for the fit-row Current Inv %/Full Size Inv % (category share,
             # not store share) -- already plus+MP excluded, see CATEGORY_FIT_TOTALS.

@@ -1216,6 +1216,10 @@ function computeStoreMetrics(store) {
         // Category's share of the store's total last-30-day sales (CAT_SALES_MIX_30D) --
         // also store-level, read once here like depth/moc.
         salesMixL30:    num(store.salesMixL30),
+        // Recency-weighted 60/25/15 blend of the 7/15/30-day sales mix -- the same
+        // OPP_SALES_MIX_CAT term Delta % is built from (see server_build.py), exposed here
+        // so the driver behind Delta is visible, not just its output.
+        oppSalesMixCat: num(store.oppSalesMixCat),
         delta:          num(store.delta),
         storeTotalInv:  num(store.storeTotalInv)
     };
@@ -1381,9 +1385,14 @@ function sharedMetricCells(m) {
         ? '<span class="val-missing">' + MISSING_TEXT + '</span>'
         : (m.salesMixL30 * 100).toFixed(1) + '%';
 
+    const oppSalesMixCell = m.oppSalesMixCat === null
+        ? '<span class="val-missing">' + MISSING_TEXT + '</span>'
+        : (m.oppSalesMixCat * 100).toFixed(1) + '%';
+
     return '<td class="num-cell">' + mocCell + '</td>' +
            '<td class="num-cell">' + catMixCell + '</td>' +
            '<td class="num-cell">' + salesMixCell + '</td>' +
+           '<td class="num-cell">' + oppSalesMixCell + '</td>' +
            '<td class="num-cell col-divider">' + metricStack(m.currentOptions, m.currentInvPct) + '</td>' +
            '<td class="num-cell col-divider">' + fullSizeCell(m) + '</td>' +
            SH_DEPTH_TIERS.map(function (t) { return depthCell(m['gt' + t], t); }).join('') +
@@ -1483,7 +1492,7 @@ function renderPanelA(filteredStores) {
     const tbody = document.getElementById('store-health-tbody');
     if (!tbody) return;
 
-    const colCount = 6 + SH_DEPTH_TIERS.length;
+    const colCount = 7 + SH_DEPTH_TIERS.length;
 
     filteredStores.forEach(function (store) {
         store.metrics = computeStoreMetrics(store);
@@ -1502,6 +1511,7 @@ function renderPanelA(filteredStores) {
             moc:            m.moc            ?? 0,
             catMix:         m.catMix         ?? 0,
             salesMixL30:    m.salesMixL30    ?? 0,
+            oppSalesMixCat: m.oppSalesMixCat ?? 0,
             branchCode:     parseInt(store.branchCode, 10) || 0
         };
         SH_DEPTH_TIERS.forEach(function (t) { store.aggMetrics['gt' + t] = m['gt' + t] ?? 0; });
@@ -1580,6 +1590,7 @@ function renderPanelA(filteredStores) {
         deltaUnits: deltaUnitsSeen ? totalDeltaUnits : null,
         depth:  invWeightedMean('depth'),
         salesMixL30: invWeightedMean('salesMixL30'),
+        oppSalesMixCat: invWeightedMean('oppSalesMixCat'),
         moc:            mocAgg.total,
         mocMissingCount: mocAgg.missing,
         mocTotalCount:   mocAgg.count,
@@ -1766,6 +1777,7 @@ function storeHealthStoreSheet() {
             'POC': store.poc || '',
             'Cat Mix %': m.catMix === null ? '' : Math.round(m.catMix * 1000) / 10,
             'Sales Mix (L30) %': m.salesMixL30 === null ? '' : Math.round(m.salesMixL30 * 1000) / 10,
+            'Opp Sales Mix %': m.oppSalesMixCat === null ? '' : Math.round(m.oppSalesMixCat * 1000) / 10,
             'MOC': xv(m.moc),
             'Depth Target': xv(m.depth),
             'Current Options': xv(m.currentOptions),
