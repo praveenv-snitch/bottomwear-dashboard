@@ -129,18 +129,44 @@ JEANS_FIT_PATTERNS = (
     ("STRAIGHT", ("STRAIGHT", "RELAXED", "COMFORT")),
 )
 
+# Trousers fit taxonomy -- aligned to the allocation engine's 7 fits (S2.5 item 3,
+# Kanishk 2026-09-29). The engine is the source of truth; this is a SQL port of
+# bottomwear_v2_engine.TROUSERS_FIT_PATTERNS, not an import.
+#
+# What this replaced, and why: TROUSERS_FIT_MAP was a 6-fit EXACT-value lookup ending in
+# ELSE 'STRAIGHT FIT'. It folded BELLBOTTOM into BAGGY, sent BALLOON to CARROT, and had no
+# entry at all for "Tapered Fit" (7 SKUs / 642 units) or "Custom Relaxed Fit" (7 SKUs /
+# 510 units) -- both fell through to STRAIGHT. That ELSE was the real defect: silently
+# absorbing an unmapped value into the largest fit is exactly what the engine forbids
+# (its unmapped_fit_fallback is OTHERS, quarantined), and it made every future unlisted
+# value invisible.
+#
+# Matching is padded LIKE '% WORD %' on the tokenised value, NOT REGEXP_LIKE: Snowflake's
+# REGEXP_LIKE is full-match only and \b there is a backspace character, not a word
+# boundary. The engine's bounded fuzzy pass is deliberately NOT ported -- it exists for
+# free-text source typos and is last-resort; the dashboard showing a typo as OTHERS is
+# correct and visible.
 TROUSERS_FITS = (
-    "STRAIGHT FIT", "BAGGY FIT", "CARROT FIT", "CUSTOM FIT", "LOOSE FIT", "SLIM FIT",
+    "BELLBOTTOM FIT", "CUSTOM FIT", "BAGGY FIT", "CARROT FIT",
+    "LOOSE FIT", "SLIM FIT", "STRAIGHT FIT",
 )
-# Trousers fits are an exact-value mapping, not a token search.
-TROUSERS_FIT_MAP = {
-    "BAGGY FIT": ("BAGGY FIT", "BELLBOTTOM FIT"),
-    "CARROT FIT": ("CARROT FIT", "BALLOON FIT"),
-    "CUSTOM FIT": ("CUSTOM FIT", "CUSTOM REGULAR FIT", "CUSTOM STRAIGHT FIT"),
-    "LOOSE FIT": ("LOOSE FIT", "WIDE FIT", "WIDE LEG"),
-    "SLIM FIT": ("SLIM FIT",),
-    "STRAIGHT FIT": ("COMFORT FIT", "REGULAR FIT", "RELAXED FIT", "STRAIGHT FIT"),
-}
+TROUSERS_EXCLUDED_FITS = ("OTHERS",)
+TROUSERS_CANONICAL_TOKENS = TROUSERS_FITS
+
+# Ordered; first match wins. The order is load-bearing and mirrors the engine exactly:
+#   BELLBOTTOM before BAGGY -- "BELL BOTTOM BAGGY" is a bellbottom.
+#   CUSTOM before everything -- CUSTOM STRAIGHT / CUSTOM REGULAR are CUSTOM, not STRAIGHT.
+#   LOOSE takes WIDE LEG for trousers; jeans sends WIDE LEG to BAGGY. Same raw string,
+#   different destination per category.
+TROUSERS_FIT_PATTERNS = (
+    ("BELLBOTTOM FIT", ("BELL BOTTOM", "BELLBOTTOM")),
+    ("CUSTOM FIT",     ("CUSTOM",)),
+    ("BAGGY FIT",      ("BAGGY", "BALLOON")),
+    ("CARROT FIT",     ("CARROT", "TAPERED", "TAPPERED")),
+    ("LOOSE FIT",      ("WIDE LEG", "LOOSE", "WIDE")),
+    ("SLIM FIT",       ("SLIM",)),
+    ("STRAIGHT FIT",   ("STRAIGHT", "RELAXED", "REGULAR", "COMFORT")),
+)
 
 
 # ─────────────────────────── SQL fragment builders ───────────────────────────
@@ -288,23 +314,30 @@ def outer_select_metrics() -> str:
     return ",\n        ".join(f"COALESCE(F.{n}, 0) AS {n}" for n in names)
 
 
-def jeans_fit_case(token_col: str = "FIT_TOKEN", padded_col: str = "PADDED_TOKEN") -> str:
-    """Normalises a free-text jeans fit into the canonical taxonomy."""
-    lines = [f"WHEN {token_col} IN ({_quote_list(JEANS_CANONICAL_TOKENS)}) THEN {token_col}"]
-    for canonical, phrases in JEANS_FIT_PATTERNS:
+def fit_case(canonical_tokens, patterns, token_col: str = "FIT_TOKEN",
+             padded_col: str = "PADDED_TOKEN") -> str:
+    """Normalise a free-text fit into a category's canonical taxonomy.
+
+    One builder for both categories. An already-canonical token passes through; otherwise
+    the first matching pattern wins; anything unmatched becomes OTHERS and is quarantined.
+    OTHERS is never silently folded into a real fit.
+    """
+    lines = [f"WHEN {token_col} IN ({_quote_list(canonical_tokens)}) THEN {token_col}"]
+    for canonical, phrases in patterns:
         tests = " OR ".join(f"{padded_col} LIKE '% {p} %'" for p in phrases)
         lines.append(f"WHEN {tests} THEN '{canonical}'")
     body = "\n                    ".join(lines)
     return f"CASE\n                    {body}\n                    ELSE 'OTHERS'\n                END"
 
 
-def trousers_fit_case(fit_col: str) -> str:
-    lines = []
-    for canonical, sources in TROUSERS_FIT_MAP.items():
-        lines.append(f"WHEN UPPER({fit_col}) IN ({_quote_list(sources)}) THEN '{canonical}'")
-    body = "\n                    ".join(lines)
-    # Unmatched trousers fits fall back to STRAIGHT FIT, matching the previous script.
-    return f"CASE\n                    {body}\n                    ELSE 'STRAIGHT FIT'\n                END"
+def jeans_fit_case(token_col: str = "FIT_TOKEN", padded_col: str = "PADDED_TOKEN") -> str:
+    """Normalises a free-text jeans fit into the canonical taxonomy."""
+    return fit_case(JEANS_CANONICAL_TOKENS, JEANS_FIT_PATTERNS, token_col, padded_col)
+
+
+def trousers_fit_case(token_col: str = "FIT_TOKEN", padded_col: str = "PADDED_TOKEN") -> str:
+    """Normalises a free-text trousers fit into the engine's 7-fit taxonomy."""
+    return fit_case(TROUSERS_CANONICAL_TOKENS, TROUSERS_FIT_PATTERNS, token_col, padded_col)
 
 
 def _tokenise(expr: str) -> str:
@@ -324,6 +357,12 @@ class CategorySpec:
     global_name: str              # the const emitted into the .js file
     exclude_marketplace: bool = True
     excluded_fits: tuple = ()
+    # Fits normalised and counted but held out of store-facing rows (jeans: BARREL).
+    # OTHERS must still flow into FIT_TOTALS so the category total is the true total.
+    held_fits: tuple = ()
+    # The category's canonical tokens and ordered patterns, used by fit_case.
+    canonical_tokens: tuple = ()
+    fit_patterns: tuple = ()
     # Jeans normalises free text; trousers maps exact values.
     tokenise_fits: bool = True
     ideal_has_options_column: bool = True
@@ -340,6 +379,9 @@ DENIMS = CategorySpec(
     global_name="STORE_HEALTH_DATA_DENIMS",
     exclude_marketplace=True,
     excluded_fits=JEANS_EXCLUDED_FITS,
+    held_fits=("BARREL",),
+    canonical_tokens=JEANS_CANONICAL_TOKENS,
+    fit_patterns=JEANS_FIT_PATTERNS,
     tokenise_fits=True,
     ideal_has_options_column=True,
     warehouse_category="JEANS",
@@ -352,10 +394,19 @@ TROUSERS = CategorySpec(
     fits=TROUSERS_FITS,
     output_file="trousers_data.js",
     global_name="STORE_HEALTH_DATA_TROUSERS",
-    # The previous trousers builder did not exclude marketplace SKUs. Preserved.
-    exclude_marketplace=False,
-    excluded_fits=(),
-    tokenise_fits=False,
+    # S2.5 item 1 (2026-09-29): was False, preserving the previous trousers builder. The
+    # divergence was never intentional -- jeans has always excluded MP here. This field is
+    # read ONLY by build_warehouse_query's Warehouse Totals panel; fit_totals_metrics
+    # excludes MP unconditionally for both categories, so nothing else moves.
+    exclude_marketplace=True,
+    excluded_fits=TROUSERS_EXCLUDED_FITS,
+    # No trousers fit is held: all 7 are active (engine decision D14).
+    held_fits=(),
+    canonical_tokens=TROUSERS_CANONICAL_TOKENS,
+    fit_patterns=TROUSERS_FIT_PATTERNS,
+    # S2.5 item 3: trousers now tokenises and pattern-matches like jeans, instead of the
+    # old exact-value lookup with its ELSE 'STRAIGHT FIT' fallback.
+    tokenise_fits=True,
     # Added: the trousers ideal table carries a "JEANS OPTIONS" column despite the name.
     ideal_has_options_column=True,
     warehouse_category="TROUSERS",
@@ -392,7 +443,7 @@ def build_store_query(spec: CategorySpec) -> str:
     ideal_raw AS (
         SELECT DISTINCT
             BRANCH_CODE, STORE, CAT_MIX,
-            {jeans_fit_case()} AS META1,
+            {fit_case(spec.canonical_tokens, spec.fit_patterns)} AS META1,
             META_MIX, DEPTH{options_passthrough}
         FROM ideal_tok
     ),
@@ -409,17 +460,18 @@ def build_store_query(spec: CategorySpec) -> str:
         WHERE UPPER(CATEGORY) = '{spec.category}'
     ),
     METAFIELDS_RAW AS (
-        SELECT SKU_GROUP, MAX({jeans_fit_case()}) AS META1
+        SELECT SKU_GROUP, MAX({fit_case(spec.canonical_tokens, spec.fit_patterns)}) AS META1
         FROM METAFIELDS_TOK
         GROUP BY SKU_GROUP
     ),
     METAFIELDS_STD AS (
         SELECT SKU_GROUP, META1 FROM METAFIELDS_RAW
-        -- Deliberately BARREL only, not spec.excluded_fits ("BARREL","OTHERS") -- OTHERS
-        -- must flow into FIT_TOTALS so CATEGORY_FIT_TOTALS' sum is the true category total.
-        -- OTHERS is never surfaced as a store-facing fit row (see OTHERS_TOTALS below); this
-        -- branch only runs for jeans (tokenise_fits=True), so hardcoding is safe today.
-        WHERE META1 NOT IN ('BARREL')
+        -- Deliberately spec.held_fits, NOT spec.excluded_fits -- OTHERS must flow into
+        -- FIT_TOTALS so CATEGORY_FIT_TOTALS' sum is the true category total. OTHERS is
+        -- never surfaced as a store-facing fit row (see OTHERS_TOTALS below). This branch
+        -- used to run for jeans only and hardcoded 'BARREL'; trousers tokenises too as of
+        -- S2.5, and holds nothing, so the filter is now spec-driven.
+        WHERE META1 NOT IN ({_quote_list(spec.held_fits) if spec.held_fits else "''"})
     ),"""
     else:
         ideal_cte = f"""
@@ -587,7 +639,7 @@ def _quote_list_rows(values) -> str:
 
 def build_warehouse_query(spec: CategorySpec) -> str:
     if spec.tokenise_fits:
-        classify = jeans_fit_case()
+        classify = fit_case(spec.canonical_tokens, spec.fit_patterns)
         where_fit = f"WHERE STD_FIT NOT IN ({_quote_list(spec.excluded_fits)})"
         tok = f"""
             {_tokenise('FIT')} AS FIT_TOKEN,
