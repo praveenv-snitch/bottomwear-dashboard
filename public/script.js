@@ -649,10 +649,13 @@ function renderDashboard() {
         return matchZone && matchCluster && matchPoc && matchStore && matchStoreType;
     });
 
-    // Deep copy and filter fits within each store
+    // Deep copy and filter fits within each store. fitScoped tells the store-level maths
+    // (Panel O tiles and the store rows) to use the selected fits' own figures -- MOC, mixes,
+    // Delta -- instead of the whole store's, so a fit filter changes every column and tile.
     filteredStores = filteredStores.map(store => {
         return {
             ...store,
+            fitScoped: selectedFits.length > 0,
             fits: store.fits.filter(fit => selectedFits.length === 0 || selectedFits.includes(fit.fit))
         };
     }).filter(store => store.fits.length > 0);
@@ -725,6 +728,19 @@ function renderDataQuality(filteredStores) {
     ).join('');
 }
 
+// Share of the store's base stock belonging to these fits: sum of metaMix x catMix. Null if
+// any fit lacks either value, so a partial sum never understates it.
+function scopedBaseShare(fits) {
+    let share = 0;
+    for (const f of (fits || [])) {
+        const meta = num(f ? f.metaMix : null);
+        const cat = num(f ? f.catMix : null);
+        if (meta === null || cat === null) return null;
+        share += meta * cat;
+    }
+    return share;
+}
+
 function renderPanelO(filteredStores) {
     renderDataQuality(filteredStores);
     // "MOC" (minimum option count) now exists at two levels that are deliberately NOT
@@ -759,7 +775,11 @@ function renderPanelO(filteredStores) {
 
     let totalStoreBaseStock = 0;
     let totalStoreInv = 0;
+    let totalCatCurrentInvDenom = 0;
+    let totalCatFullSizeInvDenom = 0;
+    const anyFitScoped = filteredStores.some(s => s.fitScoped);
     let totalBaseStockCat = 0;
+    let totalBaseStockCatAll = 0;
     let totalCurrentInvCat = 0;
     let totalFullSizeInvCat = 0;
     let totalFullSizeInvCatGT4 = 0;
@@ -777,6 +797,8 @@ function renderPanelO(filteredStores) {
             uniqueStoreNames.add(storeName);
             totalStoreBaseStock += store.storeTotalBaseStock || 0;
             totalStoreInv += store.storeTotalInv || 0;
+            totalCatCurrentInvDenom += store.catCurrentInvGuarded || 0;
+            totalCatFullSizeInvDenom += store.catFullSizeInvGuarded || 0;
             
             // Base Stock Category for the store.
             // catMix is a genuine fraction and may legitimately be 0 (server.py fills a
@@ -784,10 +806,15 @@ function renderPanelO(filteredStores) {
             // a real zero into a fabricated 25%, inflating displayed base stock. A store
             // with no usable catMix is now excluded from the total and counted instead.
             const catMix = firstFitValue(store.fits, 'catMix');
-            if (catMix === null) {
+            // The category's base stock, whatever the fit filter: the Gap (Fit) % divides by it.
+            if (catMix !== null) totalBaseStockCatAll += (store.storeTotalBaseStock || 0) * catMix;
+            // The Base Stock tile: with a fit filter, only the selected fits' share of it
+            // (metaMix x catMix per fit -- the same term the fit drawer sums).
+            const baseShare = store.fitScoped ? scopedBaseShare(store.fits) : catMix;
+            if (baseShare === null) {
                 storesMissingCatMix += 1;
             } else {
-                totalBaseStockCat += (store.storeTotalBaseStock || 0) * catMix;
+                totalBaseStockCat += (store.storeTotalBaseStock || 0) * baseShare;
                 storesWithCatMix += 1;
             }
 
@@ -795,7 +822,8 @@ function renderPanelO(filteredStores) {
             // sum and counted, rather than nulling the whole total (sumFieldSkipNull's
             // logic, inlined here since this loop already dedupes by store).
             storeCount += 1;
-            const storeMoc = num(store.moc);
+            // With a fit filter the "store" target is the selected fits' own options target.
+            const storeMoc = store.fitScoped ? sumField(store.fits, 'idealOptions') : num(store.moc);
             const storeFullSize = (store.fits || []).reduce((acc, f) => acc + (f.actualFullSize || 0), 0);
             if (storeMoc === null) {
                 mocStoreMissing += 1;
@@ -805,7 +833,8 @@ function renderPanelO(filteredStores) {
                 totalGapStore += Math.max(0, storeMoc - storeFullSize);
             }
 
-            const storeDelta = num(store.delta);
+            // Likewise Delta: the selected fits' own gap mix, summed, not the store's.
+            const storeDelta = store.fitScoped ? sumField(store.fits, 'gapMix') : num(store.delta);
             if (storeDelta !== null) {
                 const storeInvDeltaUnits = (storeDelta / 100) * (store.storeTotalBaseStock || 0);
                 totalStoreInvDeltaUnits += Math.max(0, storeInvDeltaUnits);
@@ -952,8 +981,11 @@ function renderPanelO(filteredStores) {
 
     // Render Panel Card Sub-metrics
     const baseStockCatPct = (totalStoreBaseStock > 0) ? (totalBaseStockCat / totalStoreBaseStock) * 100 : 0;
-    const currentInvCatPct = (totalStoreInv > 0) ? (totalCurrentInvCat / totalStoreInv) * 100 : 0;
-    const fullSizeInvCatPct = (totalStoreInv > 0) ? (totalFullSizeInvCat / totalStoreInv) * 100 : 0;
+    // With a fit filter the tiles divide by the category total, matching the store rows.
+    const invDenomCur = anyFitScoped ? totalCatCurrentInvDenom : totalStoreInv;
+    const invDenomFull = anyFitScoped ? totalCatFullSizeInvDenom : totalStoreInv;
+    const currentInvCatPct = (invDenomCur > 0) ? (totalCurrentInvCat / invDenomCur) * 100 : 0;
+    const fullSizeInvCatPct = (invDenomFull > 0) ? (totalFullSizeInvCat / invDenomFull) * 100 : 0;
 
     // If no store in the filtered set carries a usable catMix there is nothing to report.
     // Showing 0 would read as "zero base stock" rather than "not extracted".
@@ -1072,7 +1104,7 @@ function renderPanelO(filteredStores) {
     // Gap (Fit) Inv Delta: same method, at fit grain -- units summed above
     // (totalFitInvDeltaUnits, clamped per (store, fit)), % derived by dividing by
     // totalBaseStockCat (the category's own base stock across the selected stores).
-    const fitInvDeltaPct = totalBaseStockCat > 0 ? (totalFitInvDeltaUnits / totalBaseStockCat) * 100 : 0;
+    const fitInvDeltaPct = totalBaseStockCatAll > 0 ? (totalFitInvDeltaUnits / totalBaseStockCatAll) * 100 : 0;
     const fitInvDeltaUnitsRounded = Math.round(totalFitInvDeltaUnits);
     const fitDeltaSign = fitInvDeltaPct >= 0 ? '+' : '';
     const valFitInvDeltaEl = document.getElementById('val-fit-inv-delta');
@@ -1206,6 +1238,10 @@ const SH_DEPTH_TIERS = [4, 8, 12, 16];
 // Store-level rollup. Any metric whose source column is absent stays null and renders '—'.
 function computeStoreMetrics(store) {
     const fits = store.fits || [];
+    // With a fit filter the row shows only the selected fits, so the columns that are
+    // store-level facts (MOC, the three mixes, Delta) switch to those fits' own values --
+    // summed, as the shares are all fractions of the same whole. Without one, unchanged.
+    const scoped = !!store.fitScoped;
     const m = {
         idealOptions:   sumField(fits, 'idealOptions'),
         currentOptions: sumField(fits, 'currentOptions'),
@@ -1215,20 +1251,20 @@ function computeStoreMetrics(store) {
         atStore:        sumField(fits, 'atStore'),
         replenishment:  sumField(fits, 'replenishment'),
         fresh:          sumField(fits, 'fresh'),
-        catMix:         firstFitValue(fits, 'catMix'),
-        moc:            num(store.moc),
+        catMix:         scoped ? sumField(fits, 'metaMix') : firstFitValue(fits, 'catMix'),
+        moc:            scoped ? sumField(fits, 'idealOptions') : num(store.moc),
         // Store-level target from the ideal table's own DEPTH column -- the same value on
         // every fit row for this store (see server_build.py's DEPTH_MAP), so read once here
         // rather than summed/averaged across fits.
         depth:          num(store.depth),
         // Category's share of the store's total last-30-day sales (CAT_SALES_MIX_30D) --
         // also store-level, read once here like depth/moc.
-        salesMixL30:    num(store.salesMixL30),
+        salesMixL30:    scoped ? sumField(fits, 'salesMixL30') : num(store.salesMixL30),
         // Recency-weighted 60/25/15 blend of the 7/15/30-day sales mix -- the same
         // OPP_SALES_MIX_CAT term Delta % is built from (see server_build.py), exposed here
         // so the driver behind Delta is visible, not just its output.
-        oppSalesMixCat: num(store.oppSalesMixCat),
-        delta:          num(store.delta),
+        oppSalesMixCat: scoped ? sumField(fits, 'oppSalesMixCat') : num(store.oppSalesMixCat),
+        delta:          scoped ? sumField(fits, 'gapMix') : num(store.delta),
         storeTotalInv:  num(store.storeTotalInv)
     };
     SH_DEPTH_TIERS.forEach(t => { m['gt' + t] = sumField(fits, 'actualFullSizeGT' + t); });
@@ -1245,12 +1281,17 @@ function computeStoreMetrics(store) {
 
     // Inventory share of the store's ENTIRE inventory, matching the Panel O tiles and store
     // delta, so Cat Mix (target share) and Current inv% (actual share) compare directly.
-    m.currentInvPct  = fmtPct(m.currentInv, m.storeTotalInv);
-    m.fullSizeInvPct = fmtPct(m.fullSizeInv, m.storeTotalInv);
+    // With a fit filter the denominator is the category total (plus+MP excluded), exactly as
+    // on the fit's own drawer row -- so the store row reads the same as its expanded fit row.
+    m.invDenomCur  = scoped ? num(store.catCurrentInvGuarded)  : m.storeTotalInv;
+    m.invDenomFull = scoped ? num(store.catFullSizeInvGuarded) : m.storeTotalInv;
+    m.currentInvPct  = fmtPct(m.currentInv, m.invDenomCur);
+    m.fullSizeInvPct = fmtPct(m.fullSizeInv, m.invDenomFull);
 
     // Sort key: gapMix averaged across fits, as the previous card sort did.
     const gapMixSum = sumField(fits, 'gapMix');
     m.gapMix = (gapMixSum === null || fits.length === 0) ? null : gapMixSum / fits.length;
+    if (scoped) m.gapMix = m.delta;
     return m;
 }
 
@@ -1624,8 +1665,10 @@ function renderPanelA(filteredStores) {
         storeTotalInv:  sumField(ms, 'storeTotalInv')
     };
     SH_DEPTH_TIERS.forEach(function (t) { totals['gt' + t] = sumField(ms, 'gt' + t); });
-    totals.currentInvPct  = fmtPct(totals.currentInv, totals.storeTotalInv);
-    totals.fullSizeInvPct = fmtPct(totals.fullSizeInv, totals.storeTotalInv);
+    // Same denominator switch as the rows: category totals when a fit filter is on.
+    const scopedRows = rows.some(function (s) { return s.fitScoped; });
+    totals.currentInvPct  = fmtPct(totals.currentInv, scopedRows ? sumField(ms, 'invDenomCur') : totals.storeTotalInv);
+    totals.fullSizeInvPct = fmtPct(totals.fullSizeInv, scopedRows ? sumField(ms, 'invDenomFull') : totals.storeTotalInv);
 
     const totalRow = document.createElement('tr');
     totalRow.className = 'sh-totals-row';
@@ -1801,10 +1844,10 @@ function storeHealthStoreSheet() {
             'Depth Target': xv(m.depth),
             'Current Options': xv(m.currentOptions),
             'Current Inv': xv(m.currentInv),
-            'Current Inv % of Store (ex-longtail)': pctNumber(m.currentInv, m.storeTotalInv),
+            [store.fitScoped ? 'Current Inv % of Category' : 'Current Inv % of Store (ex-longtail)']: pctNumber(m.currentInv, m.invDenomCur),
             'Full Size Options': xv(m.actualFullSize),
             'Full Size Inv': xv(m.fullSizeInv),
-            'Full Size Inv % of Store (ex-longtail)': pctNumber(m.fullSizeInv, m.storeTotalInv),
+            [store.fitScoped ? 'Full Size Inv % of Category' : 'Full Size Inv % of Store (ex-longtail)']: pctNumber(m.fullSizeInv, m.invDenomFull),
             'In-Hand Options': xv(m.atStore),
             'Replenishment Options': xv(m.replenishment),
             'Fresh Options': xv(m.fresh)
