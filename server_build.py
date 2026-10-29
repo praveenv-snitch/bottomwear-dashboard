@@ -538,6 +538,19 @@ def build_store_query(spec: CategorySpec) -> str:
             CLUSTER_POC
         FROM SNITCH_DB.MAPLEMONK.STORE_CATEGORY_DELTA
     ),
+    -- Zone is read from STORE_CATEGORY_DELTA on every build, so a new store gets its zone as
+    -- soon as the table carries it. Kept out of STORE_MAP and grouped to one row per branch so
+    -- a branch with several category rows can never fan the store x fit grid out. ZONE_N > 1
+    -- means the table disagrees with itself; the build warns rather than choosing silently.
+    ZONE_MAP AS (
+        SELECT
+            BRANCH_CODE,
+            MAX(UPPER(TRIM(ZONE))) AS ZONE,
+            COUNT(DISTINCT UPPER(TRIM(ZONE))) AS ZONE_N
+        FROM SNITCH_DB.MAPLEMONK.STORE_CATEGORY_DELTA
+        WHERE ZONE IS NOT NULL AND TRIM(ZONE) <> ''
+        GROUP BY BRANCH_CODE
+    ),
     BASE_STOCK_MAP AS (
         SELECT BRANCH_CODE, MAX(BASE_STOCK) AS BASE_STOCK
         FROM SNITCH_DB.MAPLEMONK.OFFLINE_MASTER GROUP BY 1
@@ -606,6 +619,8 @@ def build_store_query(spec: CategorySpec) -> str:
         SM.STORE_NAME,
         SM.CLUSTER_NAME,
         SM.CLUSTER_POC AS POC,
+        ZM.ZONE,
+        ZM.ZONE_N,
         G.FIT_NAME AS FIT,
         {outer_select_metrics()},
         I.CAT_MIX, I.META_MIX, I.DEPTH,
@@ -627,6 +642,7 @@ def build_store_query(spec: CategorySpec) -> str:
     LEFT JOIN CATEGORY_FIT_TOTALS CFT ON G.BRANCH_CODE = CFT.BRANCH_CODE
     LEFT JOIN OTHERS_TOTALS OT ON G.BRANCH_CODE = OT.BRANCH_CODE
     LEFT JOIN STORE_MAP SM ON G.BRANCH_CODE = SM.BRANCH_CODE
+    LEFT JOIN ZONE_MAP ZM ON G.BRANCH_CODE = ZM.BRANCH_CODE
     LEFT JOIN BASE_STOCK_MAP BST ON G.BRANCH_CODE = BST.BRANCH_CODE
 {depth_join}
 {moc_join}
@@ -878,6 +894,7 @@ def build_category(spec: CategorySpec, conn=None) -> Optional[dict]:
     df.fillna({
         "CAT_MIX": 0.0, "META_MIX": 0.0, "BASE_STOCK": 0.0,
         "STORE_NAME": "Unknown", "CLUSTER_NAME": "Unknown", "POC": "Unknown",
+        "ZONE": "",
     }, inplace=True)
 
     def _mix(numerator, denominator):
@@ -998,6 +1015,11 @@ def build_category(spec: CategorySpec, conn=None) -> Optional[dict]:
 
         if first["STORE_NAME"] == "Unknown":
             print(f"  WARNING: no store mapping for branch code {branch_code}")
+        if not first["ZONE"]:
+            print(f"  WARNING: no zone in STORE_CATEGORY_DELTA for branch code {branch_code} ({first['STORE_NAME']})")
+        elif _opt_int(first, "ZONE_N") not in (None, 1):
+            print(f"  WARNING: STORE_CATEGORY_DELTA lists {_opt_int(first, 'ZONE_N')} different zones for "
+                  f"branch code {branch_code} ({first['STORE_NAME']}); using {first['ZONE']}")
 
         branch_code_str = str(branch_code)
         # BRANCH_CODE comes back from Snowflake as a float (e.g. 104.0), so branch_code_str is
@@ -1014,6 +1036,8 @@ def build_category(spec: CategorySpec, conn=None) -> Optional[dict]:
             "storeName": first["STORE_NAME"],
             "cluster": first["CLUSTER_NAME"],
             "poc": first["POC"],
+            # From STORE_CATEGORY_DELTA.ZONE on every build; "" when the table has none.
+            "zone": first["ZONE"],
             "delta": round(float(first["DELTA"]), 1),
             "storeTotalBaseStock": _req_int(first, "BASE_STOCK"),
             "moc": _opt_int(first, "MOC"),

@@ -303,12 +303,19 @@ function enrichStoresWithZone(stores) {
     }
     stores.forEach(store => {
         const cleanName = (store.storeName || '').trim().toUpperCase();
-        if (zoneMap[cleanName]) {
+        const ownZone = (store.zone || '').trim().toUpperCase();
+        if (ownZone) {
+            // Zone carried on the store-health payload itself (STORE_CATEGORY_DELTA, read on
+            // every build), so a new store is zoned without needing an allocation row.
+            store.zone = ownZone;
+        } else if (zoneMap[cleanName]) {
+            // Fallback for a payload built before it carried zone, or a store the table has
+            // no zone for: the zone the allocation run emitted for the same store name.
             store.zone = zoneMap[cleanName];
         } else {
-            // No zone in ALLOCATION_DATA. Previously fell back to a hardcoded city-substring
-            // list with a silent SOUTH catch-all, which mislabelled every unmatched store.
-            // An unknown zone is now visible rather than guessed.
+            // Previously fell back to a hardcoded city-substring list with a silent SOUTH
+            // catch-all, which mislabelled every unmatched store. An unknown zone is visible
+            // rather than guessed.
             store.zone = 'UNKNOWN';
         }
     });
