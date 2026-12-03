@@ -36,7 +36,7 @@ import math
 import os
 import warnings
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional
 
 import numpy as np
@@ -1086,10 +1086,19 @@ def build_category(spec: CategorySpec, conn=None) -> Optional[dict]:
             } for _, row in group.iterrows()],
         })
 
-    build_time = datetime.now()
+    # THE RUNNER'S CLOCK IS UTC, THE READER'S IS IST. This builds on GitHub Actions
+    # (refresh-data.yml), where `datetime.now()` is UTC with no tzinfo -- so every
+    # refresh stamped the badge 5h30m before the moment the viewer actually pressed the
+    # button, and a 14:05 IST refresh read "08:35". The offset is fixed here rather than
+    # converted in the browser because the badge is published as an already-formatted
+    # string, and `zoneinfo` would need tzdata installed on the runner.
+    IST = timezone(timedelta(hours=5, minutes=30))
+    build_time = datetime.now(IST)
     final_data = {
         "run_date": build_time.strftime("%Y-%m-%d"),
-        "run_time": build_time.strftime("%H:%M"),
+        # The suffix is part of the string on purpose: an unlabelled clock time is the
+        # thing that let this go unnoticed.
+        "run_time": build_time.strftime("%H:%M") + " IST",
         "filters": {
             "stores": sorted(df_filters["BRANCH_NAME"].dropna().unique().tolist()),
             "clusters": sorted(df_filters["CLUSTER"].dropna().unique().tolist()),
