@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Snitch — Bottomwear Allocation</title>
+
+    <!--
+        The V2 shell, served at /v2/.
+
+        Separate from the legacy index.html on purpose (Kanishk's call, 2026-10-23): the
+        live Store Health page is not touched at all this phase, and the two can be
+        compared side by side. They merge when P6 retires Store Mapping and the legacy
+        page has nothing left that v2 does not cover.
+
+        What this page does NOT load is the point of it: no data-loader.js, no script.js,
+        no allocation_script.js, and therefore none of the 6.5 MB of allocation_data_*.js
+        that the legacy page pulls eagerly at boot. This page boots on runs_index plus one
+        tier, and fetches anything else only when a tab asks.
+
+        styles.css is still loaded, for the design tokens and `html { zoom: 0.75 }` that
+        app.css builds on. That is a deliberate dependency, not an oversight.
+    -->
+    <link rel="stylesheet" href="../styles.css?v=20261026a">
+    <link rel="stylesheet" href="app.css?v=20261026a">
+</head>
+
+<body class="v2-body">
+    <div id="v2-root"></div>
+
+    <noscript>
+        <p class="v2-noscript">This dashboard needs JavaScript. The published run data is
+            also available as JSON under /api/run/.</p>
+    </noscript>
+
+    <script type="module">
+        import { boot } from './app.js?v=20261026a';
+
+        boot({ root: document.getElementById('v2-root') }).catch((err) => {
+            // A failure here means no chrome rendered at all, so there is nowhere in the
+            // UI to put the message. Say it in the page rather than only in the console.
+            console.error('v2 boot failed', err);
+            const root = document.getElementById('v2-root');
+            const p = document.createElement('p');
+            p.className = 'v2-boot-error';
+            p.textContent = `Dashboard failed to start: ${err.message}`;
+            root.appendChild(p);
+        });
+    </script>
+</body>
+
+</html>

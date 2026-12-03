@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard V2 — P4 foundations harness</title>
+
+    <!--
+        NOT PART OF THE LIVE SITE. This file lives in dev/, not public/, so
+        r2_upload_site.py never publishes it and neither it nor the fixtures beside it
+        reach R2.
+
+        It mounts the real v2 shell against the tier 0+1 fixture set so the foundations
+        are verifiable in a browser before P2 is deployed and before P3 promotes
+        anything. Serve the dashboard folder and open /dev/dev.html:
+
+            python -m http.server 8787       (from "Bottomwear dashboard/")
+
+        The component bench below the shell draws the Need Bar, sparkline, skeletons and
+        the Drill Rail from the same fixture run, so a geometry defect is visible now
+        rather than in P5.
+    -->
+    <link rel="stylesheet" href="../public/styles.css">
+    <link rel="stylesheet" href="../public/v2/app.css">
+    <link rel="stylesheet" href="dev.css">
+</head>
+
+<body>
+    <div id="v2-root"></div>
+
+    <section class="bench">
+        <h2 class="bench-title">Edge-case bench</h2>
+        <p class="bench-note" id="bench-source">loading fixtures…</p>
+        <p class="bench-note">
+            Only the states the live tabs above cannot show on this run. The Need Bar,
+            Drill Rail, dot strip and size histograms are rendered for real by the
+            Allocation Run tab — they were benched here in P4, before that tab existed.
+        </p>
+
+        <div class="bench-grid">
+            <div class="bench-cell">
+                <h3 class="bench-h">Need Bar — zero need</h3>
+                <p class="bench-note">Hatched and empty, never a full bar: nothing was
+                    asked for, so nothing was fulfilled and nothing failed.</p>
+                <div id="bench-needbar-zero"></div>
+            </div>
+            <div class="bench-cell">
+                <h3 class="bench-h">Sparkline — 12 points, one gap</h3>
+                <p class="bench-note">The gap breaks the line rather than interpolating
+                    across a run that published no value.</p>
+                <div id="bench-sparkline"></div>
+            </div>
+            <div class="bench-cell">
+                <h3 class="bench-h">Sparkline — one point</h3>
+                <p class="bench-note">What every KPI card shows today: one published run
+                    is not a trend, so it draws nothing rather than a flat line.</p>
+                <div id="bench-sparkline-single"></div>
+            </div>
+            <div class="bench-cell">
+                <h3 class="bench-h">Skeletons</h3>
+                <div id="bench-skeleton"></div>
+            </div>
+        </div>
+    </section>
+
+    <script type="module" src="dev.js"></script>
+</body>
+
+</html>

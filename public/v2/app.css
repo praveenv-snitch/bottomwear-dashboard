@@ -1,0 +1,2017 @@
+/* ─────────────────────────────────────────────────────────────────────────────
+   Dashboard V2 — foundations stylesheet.
+
+   Extends Part 1's visual language; does not invent a second one. Every colour
+   below is a token from styles.css or a value the plan names explicitly, and
+   nothing here is loaded by index.html yet.
+
+   NO INLINE STYLES IN NEW CODE. The one exception is a CSS custom property set
+   from data (--grow on a bar segment, --spacer-h on a virtualised spacer) —
+   geometry proportional to a number genuinely cannot be a class, and keeping it
+   as a variable leaves the presentation here rather than in the JS.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+:root {
+    /* Read by the virtualiser. NEVER measured: html { zoom: 0.75 } is global and
+       load-bearing, so an offsetHeight is a scaled number and windowing maths
+       built on it drifts. A declared constant does not. */
+    --row-h: 22px;
+    --chrome-h: 44px;
+    --indent-step: 14px;
+
+    /* Need Bar: one hue at descending luminance, so the bar reads in grayscale,
+       on a mono printer and under every CVD type by lightness alone. */
+    --nb-p1: var(--al-p1, #4c3fc7);
+    --nb-p2: var(--al-p2, #7c6ff7);
+    --nb-p3: var(--al-p3, #a9a0f5);
+    --nb-p4: var(--al-p4, #c4bef8);
+    /* Unfilled is GREY. Red is reserved for gate failure and structural zero —
+       colouring a structurally expected shortfall red every run teaches people
+       to ignore red. */
+    --nb-unfilled: #cbd5e1;
+
+    --skel-bg: #eef2f7;
+    --skel-shine: #f8fafc;
+}
+
+/* ── chrome ───────────────────────────────────────────────────────────────── */
+
+.v2-chrome {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    height: var(--chrome-h);
+    padding: 0 0.9rem;
+    background: var(--panel-bg, #fff);
+    border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+    font-size: 0.78rem;
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+/* The bar is one line at a fixed height. Flex items shrink below their content width by
+   default, so without this a narrow window wraps tab labels and the timestamp onto two
+   and three lines inside a 44px box and clips them.
+   Applied to the descendants explicitly rather than inherited from the bar: styles.css
+   resets white-space further down the tree, and an inherited value loses to that. */
+.v2-chrome,
+.v2-chrome * { white-space: nowrap; }
+
+.v2-chrome > *,
+.chrome-right > * { flex-shrink: 0; }
+
+.chrome-nav { display: flex; align-items: center; gap: 0.15rem; }
+
+.chrome-tab {
+    border: 0;
+    background: transparent;
+    padding: 0.3rem 0.6rem;
+    border-radius: 6px;
+    font: inherit;
+    font-weight: 600;
+    color: #475569;
+    cursor: pointer;
+}
+
+.chrome-tab:hover { background: #f1f5f9; }
+.chrome-tab.is-active { background: #eef2ff; color: var(--al-p1, #4c3fc7); }
+.chrome-tab-operator { color: #64748b; }
+
+.chrome-nav-divider {
+    width: 1px;
+    height: 18px;
+    margin: 0 0.35rem;
+    background: var(--border-subtle, #e2e8f0);
+}
+
+.chrome-category { display: flex; border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 6px; overflow: hidden; }
+
+.chrome-cat {
+    border: 0;
+    background: transparent;
+    padding: 0.28rem 0.7rem;
+    font: inherit;
+    font-weight: 600;
+    color: #64748b;
+    cursor: pointer;
+}
+
+.chrome-cat.is-active { background: var(--al-p1, #4c3fc7); color: #fff; }
+
+.chrome-right { display: flex; align-items: center; gap: 0.6rem; margin-left: auto; }
+.chrome-field { display: flex; align-items: center; gap: 0.3rem; }
+.chrome-field-label { font-size: 0.66rem; font-weight: 700; letter-spacing: 0.04em; color: #94a3b8; }
+
+.chrome-run, .chrome-vs {
+    font: inherit;
+    max-width: 320px;
+    padding: 0.22rem 0.4rem;
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 5px;
+    background: var(--panel-bg, #fff);
+}
+
+.chrome-delta {
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    background: var(--panel-bg, #fff);
+    border-radius: 5px;
+    width: 26px;
+    height: 24px;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.chrome-delta.is-active { background: var(--al-p1, #4c3fc7); color: #fff; border-color: var(--al-p1, #4c3fc7); }
+
+.chrome-gate { font-weight: 700; font-size: 0.72rem; }
+.chrome-gate.gate-pass { color: var(--al-green, #10b981); }
+.chrome-gate.gate-fail { color: var(--al-red, #ef4444); }
+.chrome-freshness { font-size: 0.72rem; color: #64748b; }
+
+.chrome-export {
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    background: var(--panel-bg, #fff);
+    border-radius: 5px;
+    padding: 0.24rem 0.6rem;
+    font: inherit;
+    cursor: pointer;
+}
+
+.chrome-export:disabled { opacity: 0.45; cursor: default; }
+
+/* Comparison mode must be unmistakable without adding columns: a 3px left-edge
+   strip plus caret glyphs. Deliberately NOT red/green — direction is not valence
+   here (unfilled falling is good; need falling may not be). */
+.is-comparing { box-shadow: inset 3px 0 0 0 var(--al-p2, #7c6ff7); }
+
+.v2-banner {
+    padding: 0.4rem 0.9rem;
+    background: #fffbeb;
+    border-bottom: 1px solid var(--al-amber, #f59e0b);
+    color: #92400e;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.v2-banner-hidden { display: none; }
+
+/* ── tab panels ───────────────────────────────────────────────────────────── */
+
+.v2-main { padding: 0.9rem; }
+.tab-panel { display: block; }
+/* Hidden, not removed: unmount releases what leaks, not what paints, so
+   re-entering a tab is instant. */
+.tab-hidden { display: none; }
+.tab-title { font-size: 0.95rem; font-weight: 700; margin: 0 0 0.3rem; }
+.tab-stub-note { font-size: 0.76rem; color: #64748b; margin: 0 0 0.8rem; }
+.tab-stub-tier { font-size: 0.7rem; color: #94a3b8; margin-top: 0.6rem; font-family: ui-monospace, monospace; }
+.tier-unavailable { color: var(--al-amber, #f59e0b); }
+
+/* ── need bar ─────────────────────────────────────────────────────────────── */
+
+.need-bar-wrap { display: flex; flex-direction: column; gap: 0.25rem; min-width: 160px; }
+
+.need-bar {
+    display: flex;
+    height: 8px;
+    border-radius: 2px;
+    overflow: hidden;
+    background: #f1f5f9;
+}
+
+.need-bar-seg { flex-grow: var(--grow, 1); flex-basis: 0; min-width: 1px; }
+.nb-p1 { background: var(--nb-p1); }
+.nb-p2 { background: var(--nb-p2); }
+.nb-p3 { background: var(--nb-p3); }
+.nb-p4 { background: var(--nb-p4); }
+.nb-unfilled { background: var(--nb-unfilled); }
+
+/* A zero-need bar is empty, not full. A full bar would read as 100% fulfilled. */
+.need-bar-zero { background: repeating-linear-gradient(45deg, #f1f5f9 0 4px, #e2e8f0 4px 8px); }
+
+.need-bar-identity {
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #475569;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Red here is legitimate: a broken identity is a gate failure. */
+.need-bar-broken { color: var(--al-red, #ef4444); }
+
+/* ── sparkline ────────────────────────────────────────────────────────────── */
+
+.sparkline { display: block; overflow: visible; }
+.sparkline-path { fill: none; stroke: var(--al-p2, #7c6ff7); stroke-width: 1.2; stroke-linejoin: round; }
+.sparkline-dot { fill: var(--al-p1, #4c3fc7); }
+.sparkline-empty { opacity: 0.3; }
+
+/* ── drill rail ───────────────────────────────────────────────────────────── */
+
+.drill-rail {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.drill-rail thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--panel-bg, #fff);
+    border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+    text-align: right;
+    font-size: 0.64rem;
+    letter-spacing: 0.04em;
+    color: #94a3b8;
+    padding: 0.3rem 0.5rem;
+}
+
+.drill-rail thead th.dr-label { text-align: left; }
+
+.dr-row { height: var(--row-h); }
+.dr-row > td { padding: 0 0.5rem; border-bottom: 1px solid #f1f5f9; }
+.dr-num { text-align: right; }
+.dr-pct { color: var(--pct-blue, #2563eb); font-weight: 600; }
+.dr-grain { white-space: nowrap; }
+
+/* Levels are sibling rows in one tbody, told apart by indent and a left accent —
+   never a nested table. Nesting is how Part 1's columns drifted out of line. */
+.dr-l0 > td { font-weight: 700; background: #f8fafc; border-bottom: 1px solid var(--border-subtle, #e2e8f0); }
+.dr-l0 > td.dr-label { box-shadow: inset 3px 0 0 0 var(--al-p1, #4c3fc7); }
+.dr-l1 > td.dr-label { padding-left: calc(0.5rem + var(--indent-step)); box-shadow: inset 3px 0 0 0 var(--al-p2, #7c6ff7); }
+.dr-l2 > td.dr-label { padding-left: calc(0.5rem + var(--indent-step) * 2); box-shadow: inset 3px 0 0 0 var(--al-p3, #a9a0f5); }
+.dr-l3 > td.dr-label { padding-left: calc(0.5rem + var(--indent-step) * 3); box-shadow: inset 3px 0 0 0 var(--al-p4, #c4bef8); color: #64748b; }
+
+.dr-identity-broken > td { background: #fef2f2; }
+
+.dr-toggle {
+    border: 0;
+    background: transparent;
+    font: inherit;
+    width: 14px;
+    padding: 0;
+    margin-right: 0.3rem;
+    color: #94a3b8;
+    cursor: pointer;
+}
+
+/* --missing is 2.8:1 on the panel background. It may only ever be the em dash
+   and hatch fills — never readable text — despite what the token name invites. */
+.dr-zero-need { color: var(--missing, #94a3b8); }
+
+.dr-spacer > td { height: var(--spacer-h, 0); color: #94a3b8; text-align: center; font-size: 0.68rem; }
+
+/* ── skeletons ────────────────────────────────────────────────────────────── */
+
+.skel { background: var(--skel-bg); border-radius: 3px; }
+
+@keyframes skel-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
+
+.skel-table, .skel-cards, .skel-barwrap { animation: skel-pulse 1.4s ease-in-out infinite; }
+
+.skel-row { display: flex; gap: 0.5rem; height: var(--row-h); align-items: center; }
+.skel-cell { flex: 1; height: 9px; }
+.skel-cell-wide { flex: 4; }
+
+.skel-cards { display: flex; gap: 0.6rem; margin-bottom: 0.8rem; }
+
+.skel-card {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.6rem;
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 8px;
+}
+
+.skel-line { height: 9px; }
+.skel-line-label { width: 45%; }
+.skel-line-value { width: 70%; height: 16px; }
+.skel-line-sub { width: 60%; height: 7px; }
+.skel-bar { height: 8px; width: 100%; }
+
+@media (prefers-reduced-motion: reduce) {
+    .skel-table, .skel-cards, .skel-barwrap { animation: none; }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Tab A — Allocation Run  (P5)
+   ───────────────────────────────────────────────────────────────────────────── */
+
+.v2-body { margin: 0; background: #f8fafc; }
+.v2-noscript, .v2-boot-error { padding: 1rem; font-size: 0.85rem; color: var(--al-red, #ef4444); }
+
+.run-section { margin-bottom: 1.1rem; }
+
+.run-section-title {
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #94a3b8;
+    margin: 0 0 0.45rem;
+}
+
+.run-empty { font-size: 0.8rem; color: #64748b; }
+
+.run-identity-warning {
+    margin: 0.5rem 0 0;
+    padding: 0.4rem 0.6rem;
+    border-left: 3px solid var(--al-red, #ef4444);
+    background: #fef2f2;
+    color: #991b1b;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+/* ── KPI row ──────────────────────────────────────────────────────────────── */
+
+.run-kpis { display: flex; gap: 0.6rem; align-items: stretch; }
+
+.kpi2 {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.55rem 0.7rem;
+    background: var(--panel-bg, #fff);
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 8px;
+    text-align: left;
+    font: inherit;
+}
+
+.kpi2-clickable { cursor: pointer; }
+.kpi2-clickable:hover { border-color: var(--al-p3, #a9a0f5); }
+
+/* Red is a gate failure, nothing else. */
+.kpi2-bad { border-color: var(--al-red, #ef4444); box-shadow: inset 3px 0 0 0 var(--al-red, #ef4444); }
+
+.kpi2-head { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; }
+
+.kpi2-label {
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: #94a3b8;
+}
+
+.kpi2-value {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #0f172a;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.15;
+}
+
+.kpi2-sub {
+    font-size: 0.68rem;
+    color: #64748b;
+    font-variant-numeric: tabular-nums;
+    min-height: 0.9rem;
+}
+
+.kpi2-composite { display: inline-flex; align-items: baseline; gap: 0.3rem; flex-wrap: wrap; }
+.kpi2-composite-sep { color: #cbd5e1; }
+.kpi2-composite-part { font-size: 0.92rem; }
+.kpi2-warn { color: var(--al-amber, #f59e0b); }
+
+.gate-drawer {
+    margin: -0.6rem 0 1.1rem;
+    padding: 0.5rem 0.7rem;
+    background: var(--panel-bg, #fff);
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 8px;
+    font-size: 0.75rem;
+}
+
+.gate-drawer-title { font-weight: 700; margin-bottom: 0.2rem; }
+.gate-drawer-body { color: #475569; }
+
+/* ── reconciliation strip ─────────────────────────────────────────────────── */
+
+.run-strip .need-bar-wrap { min-width: 0; }
+.run-strip .need-bar { height: 10px; }
+.run-strip .need-bar-identity { font-size: 0.78rem; }
+
+.run-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.9rem;
+    margin-top: 0.4rem;
+    font-size: 0.68rem;
+    color: #475569;
+    font-variant-numeric: tabular-nums;
+}
+
+.run-legend-item { display: inline-flex; align-items: center; gap: 0.3rem; }
+.run-legend-swatch { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
+
+/* ── fit performance ──────────────────────────────────────────────────────── */
+
+.run-fits-split { display: flex; gap: 1rem; align-items: flex-start; }
+.run-fits-chart { flex: 0 0 40%; min-width: 0; }
+.run-fits-table { flex: 1 1 60%; min-width: 0; overflow-x: auto; }
+
+.run-fits-chart,
+.run-fits-table {
+    background: var(--panel-bg, #fff);
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 8px;
+    padding: 0.5rem;
+}
+
+.dotstrip { width: 100%; height: auto; display: block; }
+.dotstrip-grid { stroke: #eef2f7; stroke-width: 1; }
+.dotstrip-tick { font-size: 7px; fill: #94a3b8; text-anchor: middle; }
+.dotstrip-dot { fill: var(--al-p2, #7c6ff7); fill-opacity: 0.55; stroke: var(--al-p1, #4c3fc7); stroke-width: 1; }
+.dotstrip-dot-label { font-size: 7px; fill: #475569; text-anchor: middle; font-weight: 600; }
+.dotstrip-overall { stroke: #64748b; stroke-width: 1; stroke-dasharray: 3 2; }
+.dotstrip-overall-label { font-size: 7px; fill: #64748b; text-anchor: middle; font-weight: 700; }
+
+.fit-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.fit-table th {
+    text-align: right;
+    font-size: 0.6rem;
+    letter-spacing: 0.04em;
+    color: #94a3b8;
+    padding: 0.2rem 0.35rem;
+    border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+    white-space: nowrap;
+}
+
+.fit-table th.ft-label { text-align: left; }
+.fit-table td { padding: 0.22rem 0.35rem; border-bottom: 1px solid #f1f5f9; }
+.ft-row { height: var(--row-h); }
+.ft-label { text-align: left; font-weight: 600; white-space: nowrap; }
+.ft-num { text-align: right; }
+.ft-grain { white-space: nowrap; }
+.ft-share { color: var(--pct-blue, #2563eb); font-weight: 600; }
+.ft-sizes { width: 60px; }
+.ft-bar { width: 90px; }
+.ft-bar .need-bar-wrap { min-width: 80px; }
+
+/* A structural cap is one of red's two reserved uses. */
+.ft-capped > td { background: #fef2f2; }
+
+.ft-choke {
+    display: inline-block;
+    margin-left: 0.3rem;
+    padding: 0 0.25rem;
+    border: 1px solid var(--al-red, #ef4444);
+    border-radius: 3px;
+    color: var(--al-red, #ef4444);
+    font-size: 0.6rem;
+    font-weight: 700;
+}
+
+.sizehisto { display: block; }
+.sizehisto-bar { fill: var(--al-p3, #a9a0f5); }
+/* The red baseline tick: a size with zero units across the whole fit. */
+.sizehisto-zero { fill: var(--al-red, #ef4444); }
+
+/* ── store performance ────────────────────────────────────────────────────── */
+
+.run-level-picker { display: flex; align-items: center; gap: 0.3rem; margin-bottom: 0.4rem; }
+.run-level-label { font-size: 0.6rem; font-weight: 700; letter-spacing: 0.05em; color: #94a3b8; }
+
+.run-level-btn {
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    background: var(--panel-bg, #fff);
+    border-radius: 5px;
+    padding: 0.15rem 0.5rem;
+    font: inherit;
+    font-size: 0.7rem;
+    color: #64748b;
+    cursor: pointer;
+}
+
+.run-level-btn.is-active { background: var(--al-p1, #4c3fc7); color: #fff; border-color: var(--al-p1, #4c3fc7); }
+
+.run-rail {
+    background: var(--panel-bg, #fff);
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 8px;
+    max-height: 520px;
+    overflow: auto;
+}
+
+.dr-wms { white-space: nowrap; color: #64748b; }
+.dr-blocked { color: var(--al-red, #ef4444); font-weight: 700; }
+
+/* ── policy footer ────────────────────────────────────────────────────────── */
+
+.run-policy-drawer {
+    background: var(--panel-bg, #fff);
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 8px;
+    padding: 0.4rem 0.7rem;
+    font-size: 0.72rem;
+}
+
+.run-policy-summary { cursor: pointer; font-weight: 700; color: #475569; }
+.run-policy-alert { color: var(--al-amber, #f59e0b); }
+
+.run-policy-body {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.15rem 1rem;
+    margin-top: 0.5rem;
+}
+
+.run-policy-row { display: flex; justify-content: space-between; gap: 0.6rem; padding: 0.1rem 0; }
+.run-policy-key { color: #94a3b8; }
+.run-policy-value { font-weight: 600; color: #334155; text-align: right; }
+.run-policy-row-alert .run-policy-value { color: var(--al-amber, #f59e0b); }
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Tab C — Warehouse Dispatch  (P6)
+   ───────────────────────────────────────────────────────────────────────────── */
+
+.disp-kpis { display: flex; gap: 0.6rem; align-items: stretch; }
+
+/* At zero this is one line, not a panel. Blocked rows sit above what people came
+   for because they are the only thing here that can stop a dispatch — but they
+   should cost a line when there is nothing to say. */
+.disp-blocked-ok {
+    margin: 0;
+    padding: 0.35rem 0.6rem;
+    background: #f0fdf4;
+    border-left: 3px solid var(--al-green, #10b981);
+    border-radius: 4px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #166534;
+}
+
+.disp-blocked-warn {
+    margin: 0 0 0.5rem;
+    padding: 0.45rem 0.6rem;
+    background: #fef2f2;
+    border-left: 3px solid var(--al-red, #ef4444);
+    border-radius: 4px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: #991b1b;
+}
+
+.disp-blocked-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.72rem;
+    background: var(--panel-bg, #fff);
+    border: 1px solid var(--al-red, #ef4444);
+    border-radius: 6px;
+}
+
+.disp-blocked-table th {
+    text-align: left;
+    font-size: 0.6rem;
+    letter-spacing: 0.04em;
+    color: #94a3b8;
+    padding: 0.25rem 0.45rem;
+    border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+}
+
+.disp-blocked-table td { padding: 0.2rem 0.45rem; border-bottom: 1px solid #f1f5f9; }
+
+.disp-matrix-head { display: flex; align-items: baseline; gap: 1rem; margin-bottom: 0.4rem; }
+.disp-matrix-head .run-section-title { margin: 0; }
+.disp-view-toggle { display: flex; align-items: center; gap: 0.3rem; margin-left: auto; }
+
+.disp-matrix-wrap {
+    background: var(--panel-bg, #fff);
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 8px;
+    max-height: 560px;
+    overflow: auto;
+}
+
+.disp-size { width: 46px; }
+/* A size this branch never ships. An em dash, never a zero — and a fit whose XXL
+   column is an em dash across every facility is the BELLBOTTOM case, readable
+   here without opening Diagnostics. */
+.disp-size-none { color: var(--missing, #94a3b8); }
+
+.dr-pick { text-align: center; width: 44px; }
+
+.dr-pick-btn {
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    background: var(--panel-bg, #fff);
+    border-radius: 4px;
+    padding: 0 0.3rem;
+    font: inherit;
+    font-size: 0.64rem;
+    color: #64748b;
+    cursor: pointer;
+}
+
+.dr-pick-btn:hover { border-color: var(--al-p2, #7c6ff7); color: var(--al-p1, #4c3fc7); }
+
+/* ── pick-list drawer ─────────────────────────────────────────────────────── */
+
+.pick-drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 420px;
+    max-width: 90vw;
+    background: var(--panel-bg, #fff);
+    border-left: 1px solid var(--border-subtle, #e2e8f0);
+    box-shadow: -4px 0 16px rgba(15, 23, 42, 0.08);
+    display: flex;
+    flex-direction: column;
+    z-index: 50;
+}
+
+.pick-drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.6rem 0.8rem;
+    border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+    font-size: 0.8rem;
+    font-weight: 700;
+}
+
+.pick-drawer-close {
+    border: 0;
+    background: transparent;
+    font-size: 1.1rem;
+    line-height: 1;
+    color: #94a3b8;
+    cursor: pointer;
+}
+
+.pick-drawer-body { flex: 1; overflow: auto; padding: 0.6rem 0.8rem; }
+
+.pick-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.7rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.pick-table th {
+    position: sticky;
+    top: 0;
+    background: var(--panel-bg, #fff);
+    text-align: left;
+    font-size: 0.58rem;
+    letter-spacing: 0.04em;
+    color: #94a3b8;
+    padding: 0.2rem 0.3rem;
+    border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+}
+
+.pick-table td { padding: 0.16rem 0.3rem; border-bottom: 1px solid #f8fafc; }
+
+.pick-drawer-foot {
+    margin-top: 0.5rem;
+    padding-top: 0.4rem;
+    border-top: 1px solid var(--border-subtle, #e2e8f0);
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: #475569;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   Tab B — Fulfilment Diagnostics  (P7a)
+
+   Six lane hues in a deliberately narrow lightness band (L* 38–58) so no lane
+   outweighs another by brightness. That is exactly WHY the glyph is mandatory
+   and never optional: at equal lightness, colour alone cannot separate them in
+   grayscale or under any CVD type.
+
+   POLICY is slate, not an alarm colour. Policy exclusions are the system doing
+   what it was told; giving them a warning colour trains people to ignore
+   warning colours.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+:root {
+    --lane-supply: #b45309;   /* amber-dark */
+    --lane-curve: #4c3fc7;    /* indigo */
+    --lane-depth: #0f766e;    /* teal */
+    --lane-policy: #475569;   /* slate — deliberately not an alarm colour */
+    --lane-data: #be123c;     /* rose */
+    --lane-starvation: #7c3aed; /* violet */
+}
+
+.lane-supply { --lane: var(--lane-supply); }
+.lane-curve { --lane: var(--lane-curve); }
+.lane-depth { --lane: var(--lane-depth); }
+.lane-policy { --lane: var(--lane-policy); }
+.lane-data { --lane: var(--lane-data); }
+.lane-starvation { --lane: var(--lane-starvation); }
+
+.diag-statement-box {
+    padding: 0.6rem 0.8rem;
+    background: var(--panel-bg, #fff);
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-left: 3px solid var(--al-p1, #4c3fc7);
+    border-radius: 8px;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: #334155;
+}
+
+.diag-derived-note {
+    margin: 0.45rem 0 0;
+    font-size: 0.7rem;
+    color: #64748b;
+}
+
+/* ── diagnosis bar ────────────────────────────────────────────────────────── */
+
+.diag-bar-track {
+    display: flex;
+    height: 36px;
+    border-radius: 4px;
+    overflow: hidden;
+    background: #f1f5f9;
+}
+
+.diag-bar-seg {
+    flex-grow: var(--grow, 1);
+    flex-basis: 0;
+    min-width: 2px;
+    border: 0;
+    padding: 0;
+    background: var(--lane, #94a3b8);
+    color: #fff;
+    font: inherit;
+    font-size: 0.66rem;
+    font-weight: 700;
+    cursor: pointer;
+    overflow: hidden;
+    white-space: nowrap;
+    opacity: 0.92;
+}
+
+.diag-bar-seg:hover { opacity: 1; }
+.diag-bar-seg.is-active { box-shadow: inset 0 -3px 0 0 #0f172a; opacity: 1; }
+.diag-bar-label { padding: 0 0.4rem; }
+
+.diag-bar-identity {
+    margin-top: 0.3rem;
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #475569;
+    font-variant-numeric: tabular-nums;
+}
+
+.diag-owner-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.8rem;
+    align-items: center;
+    margin-top: 0.35rem;
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: #475569;
+}
+
+.diag-overlay-chip {
+    margin-left: auto;
+    border: 1px dashed var(--lane, #7c3aed);
+    background: transparent;
+    color: var(--lane, #7c3aed);
+    border-radius: 99px;
+    padding: 0.1rem 0.55rem;
+    font: inherit;
+    font-size: 0.66rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.diag-overlay-chip.is-active { background: var(--lane, #7c3aed); color: #fff; }
+
+.lane-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    padding: 0 0.3rem;
+    border-radius: 3px;
+    background: var(--lane, #94a3b8);
+    color: #fff;
+    font-size: 0.64rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+/* ── lane detail ──────────────────────────────────────────────────────────── */
+
+.diag-stats { display: flex; gap: 0.6rem; margin-bottom: 0.5rem; }
+
+.diag-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    padding: 0.45rem 0.7rem;
+    background: var(--panel-bg, #fff);
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 8px;
+}
+
+.diag-stat-label { font-size: 0.6rem; font-weight: 700; letter-spacing: 0.05em; color: #94a3b8; }
+.diag-stat-value { font-size: 1rem; font-weight: 700; color: #0f172a; font-variant-numeric: tabular-nums; }
+.diag-stat-sub { font-size: 0.66rem; color: #64748b; }
+
+.diag-table, .diag-drill-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.73rem;
+    font-variant-numeric: tabular-nums;
+    background: var(--panel-bg, #fff);
+}
+
+.diag-table th, .diag-drill-table th {
+    text-align: left;
+    font-size: 0.6rem;
+    letter-spacing: 0.04em;
+    color: #94a3b8;
+    padding: 0.25rem 0.45rem;
+    border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+}
+
+.diag-table td { padding: 0.22rem 0.45rem; border-bottom: 1px solid #f1f5f9; }
+.diag-drill-foot { margin: 0.4rem 0 0; font-size: 0.68rem; color: #64748b; }
+
+.rank-scatter { width: 100%; height: auto; display: block; margin: 0.3rem 0; }
+.rank-grid { stroke: #eef2f7; stroke-width: 1; }
+.rank-tick { font-size: 7px; fill: #94a3b8; text-anchor: end; }
+.rank-dot { fill: var(--al-p2, #7c6ff7); fill-opacity: 0.6; }
+/* Zero-fill stores as hollow rings on the axis, so they read as a distinct
+   population rather than as the bottom of a continuum. */
+.rank-dot-zero { fill: none; stroke: var(--lane-starvation); stroke-width: 1.2; }
+.rank-median { fill: none; stroke: #0f172a; stroke-width: 1.4; }
+
+/* ── colour guardrail ─────────────────────────────────────────────────────── */
+
+.colour-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.73rem;
+    font-variant-numeric: tabular-nums;
+    background: var(--panel-bg, #fff);
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 8px;
+}
+
+.colour-table th {
+    text-align: left;
+    font-size: 0.6rem;
+    letter-spacing: 0.04em;
+    color: #94a3b8;
+    padding: 0.3rem 0.5rem;
+    border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+}
+
+.colour-table th.ct-num, .colour-table td.ct-num { text-align: right; }
+.colour-table td { padding: 0.25rem 0.5rem; border-bottom: 1px solid #f1f5f9; }
+.ct-label { text-align: left; }
+.ct-chart { width: 190px; }
+.ct-status { font-weight: 700; font-size: 0.66rem; }
+
+/* CAPPED BY WAREHOUSE is amber because it is a buying signal, not a failure.
+   ENGINE DRIFT is the rare real defect and is the only one that gets red. */
+.col-ok .ct-status { color: var(--al-green, #10b981); }
+.col-capped .ct-status { color: var(--al-amber, #f59e0b); }
+.col-drift .ct-status { color: var(--al-red, #ef4444); }
+.col-drift > td { background: #fef2f2; }
+.col-unknown .ct-status { color: var(--missing, #94a3b8); }
+
+.bullet { display: block; width: 100%; height: auto; }
+.bullet-band { fill: #e2e8f0; }
+.bullet-target { stroke: #0f172a; stroke-width: 1.2; }
+.bullet-store { fill: var(--al-p1, #4c3fc7); }
+.bullet-wh { fill: var(--al-amber, #f59e0b); fill-opacity: 0.75; }
+
+.colour-buying {
+    margin: 0.5rem 0 0;
+    padding: 0.4rem 0.6rem;
+    background: #fffbeb;
+    border-left: 3px solid var(--al-amber, #f59e0b);
+    border-radius: 4px;
+    font-size: 0.73rem;
+    color: #92400e;
+}
+
+.colour-footnote { margin: 0.4rem 0 0; font-size: 0.66rem; color: #94a3b8; }
+
+/* ── P7b: choke matrix and window ladder ──────────────────────────────────── */
+
+.choke-matrix {
+    border-collapse: separate;
+    border-spacing: 2px;
+    font-size: 0.73rem;
+    font-variant-numeric: tabular-nums;
+    background: var(--panel-bg, #fff);
+}
+
+.choke-matrix th {
+    font-size: 0.6rem;
+    letter-spacing: 0.04em;
+    color: #94a3b8;
+    padding: 0.2rem 0.4rem;
+    text-align: center;
+}
+
+.choke-matrix th.cm-fit, .choke-matrix td.cm-fit { text-align: left; font-weight: 600; }
+.choke-matrix th.cm-note, .choke-matrix td.cm-note { text-align: left; white-space: nowrap; }
+
+.cm-size {
+    text-align: center;
+    min-width: 54px;
+    padding: 0.25rem 0.4rem;
+    background: #f8fafc;
+    border: 1px solid transparent;
+    border-radius: 3px;
+}
+
+/* A structural zero: one of red's two reserved uses. One of these in a row kills
+   every approved window containing that size, which is the whole finding. */
+.cm-zero {
+    border-color: var(--al-red, #ef4444);
+    color: var(--al-red, #ef4444);
+    font-weight: 700;
+    background: #fef2f2;
+}
+
+.cm-reduced { color: var(--al-amber, #f59e0b); font-weight: 700; }
+.cm-capped > td.cm-fit { color: var(--al-red, #ef4444); }
+
+.cm-capped-chip {
+    display: inline-block;
+    padding: 0 0.3rem;
+    border: 1px solid var(--al-red, #ef4444);
+    border-radius: 3px;
+    color: var(--al-red, #ef4444);
+    font-size: 0.6rem;
+    font-weight: 700;
+}
+
+.ladder {
+    margin-top: 0.8rem;
+    padding: 0.6rem 0.7rem;
+    background: var(--panel-bg, #fff);
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 8px;
+}
+
+.ladder-title {
+    margin: 0 0 0.4rem;
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #94a3b8;
+}
+
+.ladder-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: var(--row-h);
+    font-size: 0.72rem;
+}
+
+.ladder-rank { width: 14px; color: #94a3b8; font-weight: 700; font-size: 0.64rem; }
+.ladder-strip { display: flex; gap: 2px; }
+
+.ladder-size {
+    display: inline-block;
+    min-width: 26px;
+    text-align: center;
+    padding: 0 0.25rem;
+    border-radius: 3px;
+    background: #eef2ff;
+    color: var(--al-p1, #4c3fc7);
+    font-size: 0.64rem;
+    font-weight: 700;
+}
+
+.ladder-size-zero { background: #fef2f2; color: var(--al-red, #ef4444); }
+
+/* A dead window is greyed, not hidden: seeing which ones died, and why, is the
+   point of showing the ladder at all. */
+.ladder-dead .ladder-size { background: #f1f5f9; color: #94a3b8; }
+.ladder-dead .ladder-size-zero { background: #fef2f2; color: var(--al-red, #ef4444); }
+.ladder-dead .ladder-verdict { color: var(--al-red, #ef4444); }
+
+.ladder-verdict { font-size: 0.66rem; color: var(--al-green, #10b981); font-weight: 600; }
+.ladder-note { margin: 0.4rem 0 0; font-size: 0.68rem; color: #64748b; }
+
+.diag-brief {
+    margin: 0.5rem 0 0;
+    padding: 0.4rem 0.6rem;
+    background: #fffbeb;
+    border-left: 3px solid var(--al-amber, #f59e0b);
+    border-radius: 4px;
+    font-size: 0.73rem;
+    color: #92400e;
+    font-weight: 600;
+}
+
+/* ── Tab E — Trends ───────────────────────────────────────────────────────── */
+
+.trends-section { margin-bottom: 1.25rem; }
+
+.trends-controls {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+    padding-bottom: 0.25rem;
+}
+
+.trends-control { display: flex; align-items: center; gap: 0.4rem; font-size: 0.75rem; }
+.trends-control-label { color: var(--missing, #94a3b8); letter-spacing: 0.04em; font-weight: 600; }
+
+.trends-metric {
+    font: inherit;
+    font-size: 0.75rem;
+    padding: 0.2rem 0.4rem;
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 4px;
+    background: #fff;
+}
+
+.trends-toggle { cursor: pointer; color: #334155; }
+.trends-count { margin-left: auto; font-size: 0.7rem; color: var(--missing, #94a3b8); }
+
+.trends-title { font-size: 0.85rem; margin: 0 0 0.15rem; color: #0f172a; }
+.trends-sub { font-size: 0.7rem; color: var(--missing, #94a3b8); margin: 0 0 0.5rem; max-width: 70ch; }
+
+/* The scope caveat is amber like the banner, because it is the same warning narrowed
+   to one metric -- not a new severity. */
+.trends-caveat {
+    font-size: 0.7rem;
+    color: #92400e;
+    background: #fffbeb;
+    border-left: 3px solid var(--al-amber, #f59e0b);
+    padding: 0.35rem 0.6rem;
+    margin: 0 0 0.5rem;
+    max-width: 90ch;
+}
+.trends-caveat-mark { font-weight: 700; }
+
+.trends-chart { width: 100%; height: 240px; }
+.trends-chart-tall { height: 300px; }
+
+.trends-legend { display: flex; gap: 1rem; font-size: 0.68rem; color: var(--missing, #94a3b8); margin: 0.25rem 0 0; }
+.trends-key-scoped { color: #b45309; }
+.trends-key-gate { color: var(--al-red, #ef4444); }
+
+.trends-empty, .trends-loading { font-size: 0.75rem; color: var(--missing, #94a3b8); }
+
+.trends-table { width: 100%; border-collapse: collapse; font-size: 0.72rem; }
+.trends-table th {
+    text-align: left;
+    font-weight: 600;
+    color: var(--missing, #94a3b8);
+    letter-spacing: 0.04em;
+    border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+    padding: 0.3rem 0.5rem;
+}
+.trends-table td { padding: 0.25rem 0.5rem; border-bottom: 1px solid #f1f5f9; }
+.trends-table th:not(:first-child), .trends-num { text-align: right; }
+.trends-fit { font-weight: 600; color: #334155; }
+.trends-delta { font-variant-numeric: tabular-nums; }
+.trends-missing { color: var(--missing, #94a3b8); }
+
+/* Row count is data: however many fits the runs in view actually had. */
+.trends-chart-rows { height: calc(90px + (26px * var(--trends-rows, 8))); min-height: 180px; }
+
+/* ── Tab D — ⚙ Run Configuration ──────────────────────────────────────────── */
+
+.cfg-section { margin-bottom: 1.5rem; }
+
+/* Two zones side by side, and they must NEVER interleave: editable left, locked right.
+   The whole screen exists to keep the three exclusion mechanisms visually apart. */
+.cfg-grid { display: flex; gap: 1.25rem; align-items: flex-start; flex-wrap: wrap; }
+.cfg-zone { flex: 1 1 24rem; min-width: 20rem; border-radius: 6px; padding: 0.75rem 0.9rem; }
+.cfg-zone-editable { border: 1px solid var(--al-p2, #7c6ff7); background: #fff; }
+/* --zebra-bg and a lock glyph: read-only by appearance, not only by behaviour. */
+.cfg-zone-locked { border: 1px solid var(--border-subtle, #e2e8f0); background: #f8fafc; }
+
+.cfg-zone-title { font-size: 0.85rem; margin: 0 0 0.2rem; color: #0f172a; }
+.cfg-zone-note { font-size: 0.68rem; color: var(--missing, #94a3b8); margin: 0 0 0.6rem; max-width: 70ch; }
+.cfg-sub { font-size: 0.72rem; margin: 0.8rem 0 0.15rem; color: #334155; letter-spacing: 0.02em; }
+.cfg-lock { font-size: 0.75rem; }
+
+.cfg-settings { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 0.9rem; margin: 0; font-size: 0.72rem; }
+.cfg-settings dt { color: #334155; font-weight: 600; }
+.cfg-settings dd { margin: 0; display: flex; flex-direction: column; }
+.cfg-value { color: var(--pct-blue, #2563eb); font-weight: 600; }
+.cfg-help { font-size: 0.65rem; color: var(--missing, #94a3b8); }
+.cfg-help-strong { color: #475569; }
+/* Dimmed AND given a reason. A dimmed control with no explanation is just a mystery. */
+.cfg-disabled { opacity: 0.5; }
+.cfg-dim-reason { font-size: 0.65rem; color: var(--al-amber, #f59e0b); }
+
+.cfg-builder { margin-top: 1rem; border-top: 1px solid var(--border-subtle, #e2e8f0); padding-top: 0.6rem; }
+.cfg-builder-row { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; }
+.cfg-input { font: inherit; font-size: 0.7rem; padding: 0.2rem 0.35rem; border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 4px; background: #fff; }
+.cfg-val { flex: 1 1 8rem; min-width: 7rem; }
+.cfg-add { font: inherit; font-size: 0.7rem; padding: 0.2rem 0.7rem; border: 1px solid var(--al-p1, #4c3fc7); background: var(--al-p1, #4c3fc7); color: #fff; border-radius: 4px; cursor: pointer; }
+
+/* Non-dismissible by construction: there is no close control. */
+.cfg-carryover {
+    margin: 0.6rem 0 0.4rem;
+    padding: 0.4rem 0.6rem;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: #92400e;
+    background: #fffbeb;
+    border-left: 3px solid var(--al-amber, #f59e0b);
+}
+
+.cfg-draft { list-style: none; margin: 0.3rem 0 0; padding: 0; font-size: 0.68rem; }
+.cfg-draft-item { display: flex; gap: 0.5rem; align-items: baseline; padding: 0.15rem 0; }
+.cfg-draft-item code { background: #f1f5f9; padding: 0 0.25rem; border-radius: 3px; }
+.cfg-resolve-known { color: #15803d; }
+.cfg-resolve-unknown { color: var(--al-amber, #f59e0b); }
+.cfg-resolve-unresolvable, .cfg-resolve-empty { color: var(--missing, #94a3b8); }
+.cfg-drop { margin-left: auto; border: none; background: none; cursor: pointer; color: var(--missing, #94a3b8); font-size: 0.8rem; line-height: 1; }
+
+/* Three lanes, three left-border colours, three affordances. */
+.cfg-lanes { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+.cfg-lane { flex: 1 1 15rem; min-width: 13rem; padding: 0.5rem 0.7rem; background: #fff; border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 6px; }
+.cfg-lane-run_scoped { box-shadow: inset 3px 0 0 0 var(--al-amber, #f59e0b); }
+.cfg-lane-hardcoded { box-shadow: inset 3px 0 0 0 var(--missing, #94a3b8); }
+.cfg-lane-category_policy { box-shadow: inset 3px 0 0 0 var(--al-p1, #4c3fc7); }
+.cfg-lane-head { display: flex; gap: 0.4rem; align-items: baseline; }
+.cfg-lane-label { font-size: 0.68rem; font-weight: 700; letter-spacing: 0.05em; color: #0f172a; }
+.cfg-lane-life { font-size: 0.63rem; color: var(--missing, #94a3b8); }
+.cfg-lane-items { list-style: none; margin: 0.35rem 0 0; padding: 0; font-size: 0.7rem; }
+.cfg-lane-count { font-weight: 700; color: var(--pct-blue, #2563eb); }
+.cfg-lane-reason { font-size: 0.62rem; color: var(--missing, #94a3b8); }
+.cfg-lane-none, .cfg-lane-unsourced { font-size: 0.68rem; color: var(--missing, #94a3b8); margin: 0.35rem 0 0; }
+
+.cfg-table { width: 100%; border-collapse: collapse; font-size: 0.68rem; }
+.cfg-table th { text-align: left; font-weight: 600; color: var(--missing, #94a3b8); letter-spacing: 0.04em; border-bottom: 1px solid var(--border-subtle, #e2e8f0); padding: 0.25rem 0.4rem; }
+.cfg-table td { padding: 0.15rem 0.4rem; border-bottom: 1px solid #f1f5f9; }
+.cfg-key { color: #334155; font-weight: 600; }
+.cfg-val-cell { color: #475569; }
+.cfg-to { color: var(--pct-blue, #2563eb); font-weight: 600; }
+.cfg-row-muted { opacity: 0.55; }
+.cfg-ladder { font-size: 0.75rem; font-weight: 600; color: var(--al-p1, #4c3fc7); margin: 0.2rem 0 0; }
+.cfg-identical { font-size: 0.72rem; color: #15803d; }
+.cfg-empty, .cfg-loading { font-size: 0.72rem; color: var(--missing, #94a3b8); }
+
+.cfg-dispatch-row { display: flex; gap: 0.5rem; }
+.cfg-run { font: inherit; font-size: 0.72rem; padding: 0.3rem 1rem; border-radius: 4px; border: 1px solid var(--border-subtle, #e2e8f0); background: #f1f5f9; color: var(--missing, #94a3b8); }
+.cfg-run:disabled { cursor: not-allowed; }
+.cfg-blocked { font-size: 0.68rem; color: #92400e; background: #fffbeb; border-left: 3px solid var(--al-amber, #f59e0b); padding: 0.4rem 0.6rem; margin: 0.5rem 0 0; max-width: 90ch; }
+
+/* ── Tab D — dispatch ─────────────────────────────────────────────────────── */
+
+.cfg-switch { display: inline-flex; align-items: center; gap: 0.3rem; cursor: pointer; }
+.cfg-prev { font-size: 0.63rem; color: var(--missing, #94a3b8); }
+.cfg-run-primary { background: var(--al-p1, #4c3fc7); border-color: var(--al-p1, #4c3fc7); color: #fff; cursor: pointer; }
+.cfg-run-primary:disabled { background: #f1f5f9; border-color: var(--border-subtle, #e2e8f0); color: var(--missing, #94a3b8); }
+
+/* Five dispatch outcomes, three tones. Amber is "your move", not "broken" -- a 409 is
+   a normal answer and must not read as a failure, or the operator re-clicks Run. */
+.cfg-outcome { font-size: 0.7rem; padding: 0.4rem 0.6rem; margin: 0.5rem 0 0; border-left: 3px solid; max-width: 90ch; }
+.cfg-outcome-ok { background: #f0fdf4; border-color: #15803d; color: #14532d; }
+.cfg-outcome-warn { background: #fffbeb; border-color: var(--al-amber, #f59e0b); color: #92400e; }
+.cfg-outcome-bad { background: #fef2f2; border-color: var(--al-red, #ef4444); color: #7f1d1d; }
+.cfg-link { margin-left: 0.4rem; color: var(--pct-blue, #2563eb); font-size: 0.68rem; }
+.cfg-reasons { margin: 0.3rem 0 0 1rem; padding: 0; font-size: 0.68rem; color: #92400e; }
+
+.cfg-progress { margin-top: 0.6rem; }
+.cfg-ladder-phases { display: flex; flex-wrap: wrap; gap: 0.9rem; list-style: none; margin: 0 0 0.35rem; padding: 0; font-size: 0.68rem; color: var(--missing, #94a3b8); }
+.cfg-phase { display: flex; align-items: center; gap: 0.25rem; }
+.cfg-phase.is-done { color: #15803d; }
+.cfg-phase.is-current { color: var(--al-p1, #4c3fc7); font-weight: 700; }
+.cfg-phase-dot { font-size: 0.6rem; }
+.cfg-progress-line { font-size: 0.7rem; margin: 0; }
+
+.cfg-modal { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); display: flex; align-items: center; justify-content: center; z-index: 50; }
+.cfg-modal-card { background: #fff; border-radius: 8px; padding: 1rem 1.2rem; max-width: 34rem; width: calc(100% - 2rem); box-shadow: 0 10px 40px rgba(15, 23, 42, 0.25); }
+.cfg-modal-title { font-size: 0.9rem; margin: 0 0 0.6rem; }
+.cfg-modal-lanes { list-style: none; margin: 0 0 0.7rem; padding: 0; }
+.cfg-modal-lane { display: flex; gap: 0.4rem; align-items: baseline; font-size: 0.7rem; padding: 0.3rem 0.5rem; margin-bottom: 0.25rem; background: #f8fafc; }
+.cfg-modal-lane-items { margin-left: auto; font-weight: 600; color: #334155; }
+.cfg-modal-note { font-size: 0.68rem; color: var(--missing, #94a3b8); margin: 0 0 0.4rem; }
+.cfg-modal-actions { display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.8rem; }
+
+/* The dot that makes leaving the tab safe. Reduced-motion gets a static dot: the
+   information is "a run is going", and that survives losing the animation. */
+.chrome-run-dot { display: inline-block; width: 7px; height: 7px; margin-left: 0.4rem; border-radius: 50%; background: var(--al-p1, #4c3fc7); animation: cfg-pulse 1.6s ease-in-out infinite; }
+.chrome-run-dot[hidden] { display: none; }
+@keyframes cfg-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .chrome-run-dot { animation: none; } }
+
+/* ═════════════════════════════════════════════════════════════════════════════
+   V2 THEME — 2026-11-26, Kanishk: "the current ones are very dull and whitish,
+   not visible properly".
+
+   He was right, and the cause was measurable rather than a matter of taste.
+
+   1. `styles.css:49` sets `html { zoom: 0.75 }` GLOBALLY. Store Health was
+      designed at 75% so it reads correctly there; /v2/ merely inherited it.
+      Its labels are declared at 0.65-0.7rem, so they were rendering at roughly
+      EIGHT PIXELS. Scoped back to 1 here -- the legacy page keeps its zoom,
+      which is why this undo lives in app.css and not in styles.css.
+
+      Safe for the virtualiser: `--row-h` is a DECLARED constant in CSS pixels
+      and is never measured, and CSS-pixel maths does not change under zoom.
+      Zoom only changed what reached the screen.
+
+   2. The type scale was built for that shrunk viewport. With zoom gone it is
+      re-based on a 13px root, which is close to what 0.7rem x 0.75 was trying
+      to be, but legible and consistent.
+
+   3. The greys were the washed-out end of the ramp. Body text moves to --ink,
+      secondary to --ink-soft, and --missing is kept for genuinely absent values
+      only -- it is the one grey that still MEANS something.
+   ═════════════════════════════════════════════════════════════════════════════ */
+
+html {
+    /* Undo the legacy page's zoom for this shell only, and leave the root at the
+       browser's own size. 13px here was a halfway house; Kanishk asked for the page to
+       be built for a normal 100% zoom, so the rem scale below is the real scale. */
+    zoom: 1;
+}
+
+body.v2-body,
+.v2-body {
+    /* styles.css:57-60 pins body to `height: 100vh; overflow: hidden` for the legacy
+       page, which is a single non-scrolling screen. This shell is a scrolling document,
+       and inheriting that clipped everything below the fold -- 952px of content inside a
+       768px box, with no way to reach the last 184px. The legacy page keeps its rule. */
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+    font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    /* Slightly deeper than Store Health's #f8fafc so white panels have an edge
+       to sit against -- the old flat-on-flat is most of why it read as washed out. */
+    background: #eef2f7;
+    color: var(--ink, #0f172a);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+}
+
+/* Panels get a real edge and a little lift, instead of a 1px near-white hairline. */
+.cfg-zone,
+.cfg-lane,
+.trends-chart,
+.v2-panel {
+    background: var(--panel-bg, #fff);
+    border: 1px solid var(--border-color, #cbd5e1);
+    border-radius: 8px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.06);
+}
+
+/* Type scale. Every one of these was 0.62-0.72rem under a 0.75 zoom. */
+.cfg-zone-title,
+.trends-title,
+.run-section-title { font-size: 0.95rem; font-weight: 700; color: var(--ink, #0f172a); letter-spacing: -0.01em; }
+.cfg-sub { font-size: 0.82rem; font-weight: 600; color: var(--ink-soft, #334155); }
+.cfg-zone-note,
+.trends-sub { font-size: 0.78rem; color: var(--ink-soft, #334155); }
+.cfg-help { font-size: 0.75rem; color: var(--text-muted, #64748b); }
+.cfg-settings,
+.cfg-table,
+.trends-table { font-size: 0.82rem; }
+.cfg-table th,
+.trends-table th { font-size: 0.72rem; color: var(--ink-soft, #334155); letter-spacing: 0.06em; }
+.cfg-lane-label { font-size: 0.75rem; }
+.cfg-lane-items,
+.cfg-draft,
+.cfg-reasons,
+.cfg-outcome { font-size: 0.8rem; }
+.cfg-value { font-size: 0.88rem; }
+
+/* Controls large enough to hit, and visibly controls. */
+.cfg-input,
+.trends-metric {
+    font-size: 0.82rem;
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--border-color, #cbd5e1);
+    border-radius: 6px;
+    background: #fff;
+    color: var(--ink, #0f172a);
+}
+.cfg-input:focus,
+.trends-metric:focus { outline: 2px solid var(--al-p2, #7c6ff7); outline-offset: 1px; }
+.cfg-add,
+.cfg-run { font-size: 0.82rem; padding: 0.4rem 0.9rem; border-radius: 6px; }
+.cfg-run-primary { box-shadow: 0 1px 2px rgba(76, 63, 199, 0.3); }
+.cfg-switch input { width: 15px; height: 15px; accent-color: var(--al-p1, #4c3fc7); }
+
+/* The chrome carries the page: give it weight rather than letting it float. */
+.chrome-bar { background: #fff; border-bottom: 1px solid var(--border-color, #cbd5e1); }
+.chrome-tab { font-size: 0.82rem; }
+.chrome-cat { font-size: 0.8rem; }
+
+/* ── dispatch at the top, policy behind a button ──────────────────────────── */
+
+/* Dispatch is the LAST section: you choose the settings, then you run. It gets a heavier
+   frame than the sections above it so the end of the form is unmistakably the end. */
+.cfg-dispatch {
+    background: #fff;
+    border: 1px solid var(--al-p1, #4c3fc7);
+    border-top: 3px solid var(--al-p1, #4c3fc7);
+    border-radius: 8px;
+    padding: 0.9rem 1rem 1rem;
+    margin-top: 1.2rem;
+    margin-bottom: 2rem;
+    box-shadow: 0 2px 6px rgba(76, 63, 199, 0.12);
+}
+.cfg-dispatch .cfg-run-primary { padding: 0.5rem 1.4rem; font-size: 0.9rem; }
+
+.cfg-outputs { margin-top: 0.7rem; padding-top: 0.6rem; border-top: 1px solid var(--border-subtle, #e2e8f0); }
+.cfg-output-link { display: inline-block; margin-right: 1rem; font-size: 0.8rem; color: var(--pct-blue, #2563eb); font-weight: 600; }
+
+.cfg-policy-open {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    width: 100%;
+    margin-top: 0.9rem;
+    padding: 0.55rem 0.8rem;
+    font: inherit;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--ink-soft, #334155);
+    background: var(--zebra-bg, #f8fafc);
+    border: 1px solid var(--border-color, #cbd5e1);
+    border-radius: 8px;
+    cursor: pointer;
+}
+.cfg-policy-open:hover { background: var(--hover-bg, #f1f5f9); }
+.cfg-policy-hint { margin-left: auto; font-weight: 500; color: var(--text-muted, #64748b); }
+
+.cfg-drawer { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.35); display: flex; justify-content: flex-end; z-index: 60; }
+.cfg-drawer-panel {
+    width: min(30rem, 92vw);
+    height: 100%;
+    overflow-y: auto;
+    background: #fff;
+    padding: 1rem 1.2rem 2rem;
+    box-shadow: -8px 0 28px rgba(15, 23, 42, 0.18);
+}
+.cfg-drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.cfg-drawer-close { font: inherit; font-size: 1.3rem; line-height: 1; border: none; background: none; cursor: pointer; color: var(--text-muted, #64748b); padding: 0 0.3rem; }
+.cfg-drawer-close:hover { color: var(--ink, #0f172a); }
+.cfg-policy-body .cfg-sub:first-child { margin-top: 0.4rem; }
+
+/* ── selectors (Run Configuration) ────────────────────────────────────────── */
+
+.cfg-zone-scope { padding: 0.9rem 1rem 1rem; margin-bottom: 1.1rem; }
+.cfg-field { margin-top: 0.9rem; }
+.cfg-field-head { display: flex; align-items: baseline; gap: 0.5rem; margin-bottom: 0.3rem; }
+.cfg-field-label { font-size: 0.82rem; font-weight: 600; color: var(--ink, #0f172a); }
+
+/* Segmented: every option visible at once, because these are choices you compare. */
+.pick-segmented { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border-color, #cbd5e1); border-radius: 7px; overflow: hidden; background: #fff; }
+.pick-seg { font: inherit; font-size: 0.8rem; padding: 0.35rem 0.8rem; border: none; border-right: 1px solid var(--border-subtle, #e2e8f0); background: #fff; color: var(--ink-soft, #334155); cursor: pointer; }
+.pick-seg:last-child { border-right: none; }
+.pick-seg:hover { background: var(--hover-bg, #f1f5f9); }
+.pick-seg.is-active { background: var(--al-p1, #4c3fc7); color: #fff; font-weight: 600; }
+
+.pick-multi { border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 7px; padding: 0.45rem 0.55rem; background: var(--zebra-bg, #f8fafc); }
+.pick-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-bottom: 0.4rem; }
+.pick-chip { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.75rem; padding: 0.15rem 0.4rem; border-radius: 4px; background: #e0e7ff; color: var(--al-p1, #4c3fc7); font-weight: 600; }
+/* "All" is a real state, not an absence -- styled as information, not as a chip. */
+.pick-chip-all { background: transparent; color: var(--text-muted, #64748b); font-weight: 500; font-style: italic; }
+.pick-chip-x { border: none; background: none; cursor: pointer; color: inherit; font-size: 0.85rem; line-height: 1; padding: 0; }
+.pick-clear { font: inherit; font-size: 0.72rem; border: none; background: none; color: var(--pct-blue, #2563eb); cursor: pointer; }
+.pick-search { width: 100%; }
+.pick-options { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-top: 0.4rem; max-height: 9rem; overflow-y: auto; }
+.pick-option { font: inherit; font-size: 0.75rem; padding: 0.2rem 0.45rem; border: 1px solid var(--border-subtle, #e2e8f0); border-radius: 4px; background: #fff; color: var(--ink-soft, #334155); cursor: pointer; }
+.pick-option:hover { border-color: var(--al-p2, #7c6ff7); }
+.pick-option.is-chosen { background: var(--al-p1, #4c3fc7); border-color: var(--al-p1, #4c3fc7); color: #fff; font-weight: 600; }
+.pick-none { font-size: 0.73rem; color: var(--text-muted, #64748b); margin: 0.2rem 0 0; width: 100%; }
+
+.pick-textarea { width: 100%; font-family: ui-monospace, monospace; font-size: 0.78rem; resize: vertical; }
+.pick-summary { font-size: 0.73rem; margin: 0.25rem 0 0; }
+.pick-count { font-weight: 600; color: var(--ink-soft, #334155); }
+.pick-ok { color: #15803d; }
+/* Flagged, never dropped: the engine's validator fails a run on an unknown value. */
+.pick-unknown { color: var(--al-amber, #f59e0b); font-weight: 600; }
+
+.cfg-exclusions { margin-top: 1.1rem; padding: 0.7rem 0.8rem; border: 1px solid var(--al-amber, #f59e0b); border-left-width: 3px; border-radius: 7px; background: #fffbeb; }
+.cfg-exclusions .cfg-sub { color: #92400e; }
+
+/* ── Run Configuration, second pass (2026-11-26) ──────────────────────────────
+   Kanishk: "better than before but not the best ... properly use the horizontal ...
+   slightly increase the font size ... look for the border and top border".
+
+   Three things were wrong. Everything was one column down a long page while half the
+   width sat empty. The type was a shade under comfortable. And the borders were the
+   near-white --border-subtle, so panels had no edge and the page read as one flat sheet.
+   ─────────────────────────────────────────────────────────────────────────── */
+
+/* Up a step. 0.82rem was readable; 0.88 is comfortable at arm's length. */
+.cfg-settings, .cfg-table, .trends-table,
+.cfg-lane-items, .cfg-draft, .cfg-reasons, .cfg-outcome { font-size: 0.88rem; }
+.cfg-zone-note, .trends-sub { font-size: 0.82rem; }
+.cfg-help { font-size: 0.79rem; }
+.cfg-field-label { font-size: 0.88rem; }
+.cfg-sub { font-size: 0.88rem; }
+.cfg-zone-title, .trends-title { font-size: 1.02rem; }
+.pick-seg, .pick-option, .pick-chip { font-size: 0.82rem; }
+.pick-textarea { font-size: 0.82rem; }
+.cfg-input, .trends-metric { font-size: 0.86rem; }
+
+/* Rows. This is the horizontal space that was going begging. */
+.cfg-row { display: grid; gap: 1.1rem; align-items: start; }
+.cfg-row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.cfg-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 860px) {
+    .cfg-row-2, .cfg-row-3 { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Panels with a real edge, and a coloured top rule so each block announces itself. */
+.cfg-zone, .cfg-panel {
+    border: 1px solid var(--border-color, #cbd5e1);
+    border-radius: 10px;
+    background: #fff;
+}
+.cfg-zone { padding: 1rem 1.1rem 1.1rem; margin-bottom: 1.1rem; border-top: 3px solid var(--al-p2, #7c6ff7); }
+.cfg-zone-scope { border-top-color: var(--al-p1, #4c3fc7); }
+.cfg-zone-settings { border-top-color: var(--al-p3, #a9a0f5); }
+.cfg-summary { margin-bottom: 1.1rem; }
+.cfg-panel { padding: 0.8rem 0.9rem; }
+
+/* Engine settings: five booleans on one line, not a third of a page. */
+.cfg-settings-row { display: flex; flex-wrap: wrap; gap: 0.5rem 1.4rem; align-items: center; }
+.cfg-setting-cell { display: flex; align-items: center; gap: 0.4rem; }
+.cfg-toggle { display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; font-size: 0.88rem; color: var(--ink, #0f172a); }
+.cfg-toggle input { width: 16px; height: 16px; accent-color: var(--al-p1, #4c3fc7); }
+.cfg-toggle-label { font-weight: 500; }
+.cfg-input-sm { width: 9.5rem; }
+
+/* "What this run leaves out" — yours on top, the unchangeable ones muted below. */
+.cfg-leaveout { list-style: none; margin: 0.4rem 0 0.5rem; padding: 0; }
+.cfg-leaveout-row { display: flex; justify-content: space-between; gap: 0.8rem; align-items: baseline; padding: 0.35rem 0; border-bottom: 1px solid var(--border-subtle, #e2e8f0); }
+.cfg-leaveout-row:last-child { border-bottom: none; }
+.cfg-leaveout-what { font-size: 0.88rem; font-weight: 600; color: var(--ink-soft, #334155); }
+.cfg-leaveout-who { font-size: 0.78rem; color: var(--text-muted, #64748b); text-align: right; }
+.cfg-leaveout-yours { border-left: 3px solid var(--al-amber, #f59e0b); padding-left: 0.5rem; }
+.cfg-leaveout-yours .cfg-leaveout-what { color: #92400e; }
+
+.cfg-exclusions { margin-top: 1.2rem; padding: 0.8rem 0.9rem; border: 1px solid #fcd34d; border-top: 3px solid var(--al-amber, #f59e0b); border-radius: 10px; background: #fffdf5; }
+.cfg-exclusions .cfg-sub { color: #92400e; margin: 0; }
+.cfg-exclusions .cfg-field { margin-top: 0.5rem; }
+
+.cfg-policy-open { border-radius: 10px; padding: 0.65rem 0.9rem; font-size: 0.88rem; }
+.cfg-dispatch { border-radius: 10px; }
+
+/* ── pickers, second pass: "All" as a real option ─────────────────────────── */
+
+/* The grey "empty means all" sentence is gone. All is the first chip and it is
+   selected, so the control states its own default instead of describing it. */
+.pick-multi { display: flex; flex-direction: column; gap: 0.45rem; }
+/* `max-height: none` was right when every picker held ten fits. Store names are
+   HUNDREDS of long values, and an uncapped chip grid pushed the rest of the form
+   off the screen -- the one thing this layout exists to prevent. Capped and
+   scrollable: about eight rows of store names, and short lists (fits, warehouses)
+   never reach the cap, so nothing scrolls that does not need to. */
+.pick-options { max-height: 13rem; overflow-y: auto; overscroll-behavior: contain; }
+.pick-option-all { font-weight: 700; }
+.pick-option-all.is-chosen { background: var(--al-p1, #4c3fc7); border-color: var(--al-p1, #4c3fc7); color: #fff; }
+.pick-sep { width: 1px; align-self: stretch; margin: 0 0.3rem; background: var(--border-color, #cbd5e1); }
+
+/* A value sitting in BOTH lists. The engine drops it (exclude wins), so it is struck
+   through here rather than left looking selected. */
+.pick-option.is-clash { border-color: var(--al-amber, #f59e0b); text-decoration: line-through; opacity: 0.75; }
+
+/* "n fits will run" — the resolved answer, not a rule to apply yourself. */
+.cfg-net { font-size: 0.8rem; margin: 0.35rem 0 0; color: var(--ink-soft, #334155); }
+.cfg-net-count { font-weight: 700; color: var(--al-p1, #4c3fc7); }
+.cfg-net-list { color: var(--text-muted, #64748b); }
+.cfg-net-clash { color: #92400e; background: #fffbeb; border-left: 3px solid var(--al-amber, #f59e0b); padding: 0.3rem 0.5rem; border-radius: 4px; }
+.cfg-net-clash .cfg-net-count { color: #92400e; }
+
+.cfg-setting-locked { opacity: 0.85; padding-left: 0.9rem; border-left: 1px solid var(--border-color, #cbd5e1); }
+.cfg-locked-value { font-size: 0.82rem; font-weight: 700; color: var(--ink-soft, #334155); text-transform: uppercase; letter-spacing: 0.02em; }
+
+/* ── chrome, third pass: hamburger + title, like Store Health ─────────────── */
+
+.v2-chrome {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    position: relative;
+    height: auto;
+    min-height: 44px;
+    padding: 0.35rem 0.9rem;
+}
+.chrome-menu-btn {
+    font: inherit; font-size: 1.1rem; line-height: 1;
+    padding: 0.3rem 0.55rem;
+    border: 1px solid var(--border-color, #cbd5e1);
+    border-radius: 7px; background: #fff; cursor: pointer; color: var(--ink, #0f172a);
+}
+.chrome-menu-btn:hover { background: var(--hover-bg, #f1f5f9); }
+.chrome-title { font-size: 1.05rem; font-weight: 700; margin: 0; color: var(--ink, #0f172a); white-space: nowrap; }
+.chrome-runref { margin-left: auto; font-size: 0.8rem; color: var(--text-muted, #64748b); }
+
+/* The tab list, now a menu rather than a permanent band across every screen. */
+.chrome-menu {
+    position: absolute; top: calc(100% + 4px); left: 0.9rem; z-index: 70;
+    display: flex; flex-direction: column; gap: 0;
+    min-width: 15rem; padding: 0.3rem;
+    background: #fff;
+    border: 1px solid var(--border-color, #cbd5e1);
+    border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.18);
+}
+.chrome-menu .chrome-tab { width: 100%; text-align: left; border-radius: 6px; padding: 0.45rem 0.6rem; font-size: 0.9rem; }
+.chrome-menu .chrome-nav-divider { height: 1px; width: auto; margin: 0.25rem 0.3rem; background: var(--border-subtle, #e2e8f0); }
+
+/* Run Configuration writes the next run; it has no use for controls that read a past one. */
+.v2-chrome.is-configuring .chrome-run-controls { display: none; }
+
+/* ── one screen, not a scroll ─────────────────────────────────────────────── */
+
+/* Up another step — Kanishk, twice. */
+.cfg-field-label, .cfg-sub, .cfg-toggle { font-size: 0.95rem; }
+.cfg-zone-title { font-size: 1.08rem; }
+.cfg-zone-note { font-size: 0.86rem; }
+.pick-option, .pick-chip, .pick-seg { font-size: 0.86rem; }
+.cfg-net { font-size: 0.86rem; }
+.cfg-help { font-size: 0.82rem; }
+.cfg-leaveout-what { font-size: 0.92rem; }
+.cfg-table, .cfg-settings { font-size: 0.9rem; }
+
+/* Tightened so the larger type still fits: the page was spending more on gaps than
+   on content. */
+.cfg-section { margin-bottom: 0.8rem; }
+.cfg-zone { padding: 0.75rem 0.9rem 0.85rem; margin-bottom: 0.8rem; }
+.cfg-field { margin-top: 0.65rem; }
+.cfg-field-head { margin-bottom: 0.25rem; }
+.cfg-row { gap: 0.9rem; }
+.cfg-exclusions { margin-top: 0.8rem; padding: 0.65rem 0.8rem; }
+.cfg-dispatch { margin-top: 0.9rem; margin-bottom: 1rem; padding: 0.75rem 0.9rem 0.85rem; }
+.pick-multi { padding: 0.4rem 0.5rem; gap: 0.35rem; }
+.pick-options { gap: 0.22rem; }
+.pick-option { padding: 0.18rem 0.42rem; }
+.pick-textarea { font-size: 0.84rem; }
+.cfg-settings-row { gap: 0.4rem 1.1rem; }
+.cfg-policy-open { width: auto; margin-top: 0; padding: 0.35rem 0.75rem; font-size: 0.88rem; }
+.cfg-policy-first { margin-bottom: 0.6rem; padding-bottom: 0.6rem; border-bottom: 1px solid var(--border-subtle, #e2e8f0); }
+.cfg-policy-first .cfg-locked-value { margin: 0.1rem 0; font-size: 1rem; }
+
+/* ── Run Configuration: one screen ────────────────────────────────
+ *
+ * Stacked in one column the form measured 1,290px against a 768px viewport.
+ * That is not a density problem to be solved by shrinking type -- he asked for
+ * LARGER type -- it is a layout problem: the page was using one column and
+ * leaving the rest of the width empty.
+ *
+ * MEASURED, not guessed. The first attempt put the selectors in a half-width
+ * column and made things WORSE: the fit picker carries eleven chips, and at
+ * 722px they wrapped from 91px to 177px, taking the block from 536 to 823.
+ * Chip rows are cheap when wide and expensive when narrow, so the selectors
+ * get the FULL width and go three fields across instead; only the short blocks
+ * are paired.
+ *
+ *     what this run covers     full width, 3 across
+ *     run settings             full width, one row
+ *     leave out  |  before you run
+ *     validate and run         full width, last
+ *
+ * Last is deliberate: he asked for the Run button "in the end only after
+ * selecting all the settings", and the end of a form is where a submit belongs.
+ *
+ * Scoped to `.cfg-root`; the five read-only tabs share `.tab-panel` and keep
+ * their single-column flow.
+ */
+.cfg-root {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+        "scope    scope"
+        "settings settings"
+        "exclude  summary"
+        "dispatch dispatch";
+    gap: 10px 14px;
+    align-content: start;
+}
+.cfg-root > .cfg-zones { display: contents; }
+.cfg-root .cfg-zone-scope    { grid-area: scope; }
+.cfg-root .cfg-zone-settings { grid-area: settings; }
+.cfg-root .cfg-zone-exclude  { grid-area: exclude; }
+.cfg-root .cfg-summary       { grid-area: summary; }
+.cfg-root .cfg-dispatch      { grid-area: dispatch; }
+
+/* Three fields across rather than two. `display: contents` on the paired rows
+ * dissolves them so all six fields become items of one grid, which flows them
+ * category | type | stores  /  fits | warehouses | SKUs -- each selector beside
+ * the two it is read with, and two rows instead of four. */
+@media (min-width: 1200px) {
+    .cfg-root .cfg-zone-scope {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px 14px;
+        align-items: start;
+    }
+    .cfg-root .cfg-zone-scope > .cfg-zone-title,
+    .cfg-root .cfg-zone-scope > .cfg-zone-note { grid-column: 1 / -1; }
+    /* `.cfg-row-3` joined this on 2026-12-02: the fits/warehouses pair became a
+       fits/warehouses/windows triple, and a row that is not dissolved puts three
+       fields inside one of the three outer columns. */
+    .cfg-root .cfg-zone-scope > .cfg-row-2,
+    .cfg-root .cfg-zone-scope > .cfg-row-3 { display: contents; }
+}
+
+/* Below ~1100px there is no room to pair anything; fall back to the stack
+ * rather than crushing both columns. */
+@media (max-width: 1100px) {
+    .cfg-root {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "scope" "settings" "exclude" "summary" "dispatch";
+    }
+}
+
+/* The exclusion lanes: two paste boxes side by side, the chip list across both.
+ * Chips are the one control that is dramatically worse when narrow. */
+.cfg-root .cfg-row-exclude {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px 12px;
+}
+.cfg-root .cfg-row-exclude > .cfg-field:last-child { grid-column: 1 / -1; }
+
+/* A paste box 130px tall is sized for a list nobody has pasted yet. Three of them
+ * cost 390px of empty form; it grows on drag and on content either way. */
+.cfg-root .pick-textarea { min-height: 76px; }
+
+/* The blocks carried `margin-bottom: 1.1rem` from when they were a vertical stack.
+ * Inside a grid that margin is added to the gap rather than replaced by it, so each
+ * block was paying for spacing twice -- about 80px over the five of them, which is
+ * most of what still would not fit. The grid owns the spacing now. */
+.cfg-root .cfg-zone,
+.cfg-root .cfg-section { margin-bottom: 0; }
+.cfg-root .cfg-zone { padding: 0.7rem 0.9rem 0.8rem; }
+
+/* The two "before you run" panels sat side by side at 341px each, which wrapped
+ * every leave-out row onto two lines -- 56px to say one thing. Stacked in the
+ * same column they get the full 690px, read as one line each, and the block is
+ * SHORTER than when they were side by side. Narrow is not the same as compact. */
+.cfg-root .cfg-summary .cfg-row-2 {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+}
+/* Pair, do not spread. `space-between` put the explanation against the far right
+ * edge -- at 1920px that is 1,100px from the thing it explains, and the eye does
+ * not carry a sentence that far. A fixed first column keeps them adjacent and
+ * keeps the three rows aligned with each other. */
+.cfg-root .cfg-leaveout-row {
+    display: grid;
+    grid-template-columns: minmax(0, 15rem) minmax(0, 1fr);
+    align-items: baseline;
+    gap: 0 1rem;
+}
+.cfg-root .cfg-leaveout-who { text-align: left; }
+
+/* Chrome is 44px and the form is the whole point of the page; give the form the
+ * pixels the padding was holding. */
+.cfg-root { gap: 8px 14px; }
+.v2-main:has(.cfg-root) { padding: 0.6rem 0.9rem; }
+.cfg-root .cfg-zone-settings { padding: 0.55rem 0.9rem 0.6rem; }
+/* Removed: trimming the dispatch block's bottom padding to save 10px left the Run
+   button welded to the bottom edge of its own box. The last control on a form needs
+   to sit in it, not on its rim. */
+.cfg-root .cfg-dispatch { padding-bottom: 0.65rem; }
+
+
+/* "Validate and run" on its own line above a single button was 26px of heading
+ * for one control. The heading sits in the button's row instead -- the button
+ * says what it does, the heading only says where you are. */
+.cfg-root .cfg-dispatch {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+}
+.cfg-root .cfg-dispatch > .cfg-zone-title { margin: 0; }
+.cfg-root .cfg-dispatch > .cfg-blocked,
+.cfg-root .cfg-dispatch > .cfg-progress,
+.cfg-root .cfg-dispatch > .cfg-outputs,
+.cfg-root .cfg-dispatch > .cfg-outcome { flex: 1 0 100%; }
+
+/* The last 36px, taken from spacing rather than from type -- the complaint that
+ * started this redesign was that the page was too small to read, so the font
+ * size is not where the savings come from. */
+.cfg-root { gap: 6px 14px; }
+.cfg-root .cfg-zone { padding: 0.55rem 0.85rem 0.65rem; }
+.v2-main:has(.cfg-root) { padding: 0.45rem 0.85rem; }
+.cfg-root .cfg-panel { padding: 0.6rem 0.75rem; }
+
+/* `.cfg-root { display: grid }` outranks `.tab-hidden { display: none }` on
+ * specificity, so the config panel kept its 787px of layout while hidden and
+ * every other tab inherited the scrollbar. Hidden wins. */
+.tab-panel.tab-hidden { display: none !important; }
+
+/* ── The tab menu did not open. Two faults, both invisible to a JS click test ──
+ *
+ * 1. `.chrome-menu` sets `display: flex`, which OUTRANKS the browser's
+ *    `[hidden] { display: none }`. Toggling `hidden` changed an attribute and
+ *    nothing else, so the menu was always "open" -- and always painted.
+ * 2. `.v2-chrome` is `overflow-x: auto; overflow-y: hidden` so the bar can
+ *    scroll its controls on a narrow screen. An absolutely positioned dropdown
+ *    hanging BELOW a 44px bar is outside that box, so it was clipped away.
+ *
+ * `position: fixed` escapes an ancestor's overflow clipping (no transformed
+ * ancestor here), which keeps the bar's scrolling intact rather than trading
+ * one fix for the other.
+ */
+.chrome-menu[hidden] { display: none; }
+.chrome-menu { position: fixed; top: 46px; left: 0.6rem; }
+
+/* The heading and the button were aligned on their text baselines, so the
+ * button sat low against its own label. Centre them on the row instead. */
+.cfg-root .cfg-dispatch-row { align-items: center; }
+.cfg-root .cfg-dispatch > .cfg-zone-title { line-height: 1.2; align-self: center; }
+
+/* A timestamp badge rather than a sentence. It is reference, not instruction. */
+.chrome-runref {
+    margin-left: auto;
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--text-muted, #64748b);
+    background: var(--hover-bg, #f1f5f9);
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 999px;
+    padding: 0.15rem 0.6rem;
+}
+.chrome-runref[hidden] { display: none; }
+.chrome-category[hidden] { display: none; }
+
+/* PENDING is not LOCKED. Locked is settled policy; pending is something the
+ * engine cannot do yet. Same row, visibly different state -- dashed, muted, and
+ * no padlock, so it never reads as "this was applied". */
+.cfg-setting-pending {
+    opacity: 0.72;
+    border: 1px dashed var(--border-color, #cbd5e1);
+    border-radius: 6px;
+    padding: 0.1rem 0.45rem;
+    cursor: help;
+}
+.cfg-setting-pending .cfg-locked-value { font-style: italic; }
+
+/* The IST panel. A command the operator will copy is content, not decoration:
+ * monospace, selectable, and wide enough not to wrap mid-flag. */
+.cfg-ist .cfg-code {
+    margin: 0.3rem 0 0.4rem;
+    padding: 0.5rem 0.7rem;
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.82rem;
+    white-space: pre-wrap;
+    word-break: break-word;
+    user-select: all;
+}
+.cfg-copy { cursor: pointer; }
+.cfg-ist .cfg-field { margin-top: 0.5rem; }
+
+/* `.cfg-run` is styled muted because its default state is the DISABLED secondary
+ * button. Copy is neither secondary nor disabled, so it must not borrow that look:
+ * a live control that reads as greyed-out is a control nobody clicks. */
+.cfg-copy {
+    color: var(--al-p1, #4c3fc7);
+    border-color: var(--al-p1, #4c3fc7);
+    background: #fff;
+}
+.cfg-copy:hover { background: var(--hover-bg, #f1f5f9); }
+
+/* The page needs somewhere to end. `margin-bottom: 0` on the sections (replaced by
+   the grid gap) left 7px under the last block, so the Run button looked welded to
+   the bottom of the window. Last in the file deliberately: an earlier `padding`
+   shorthand on the same selector would otherwise win. */
+.v2-main:has(.cfg-root) { padding-bottom: 0.85rem; }
+
+/* ── engine settings: heading line carries the Policy button ──────────────────
+   The toggles must read as ONE line. The Policy button is not a setting, so it
+   moved onto the heading line (2026-11-27), which is otherwise empty to the
+   right and is exactly the horizontal space the row was short of.
+   After this block, `.cfg-settings-row` and the head rules below are the last
+   word on these selectors -- earlier shorthands on the same properties lose. */
+.cfg-settings-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.8rem;
+    margin-bottom: 0.3rem;
+}
+.cfg-settings-head > .cfg-zone-title { margin: 0; }
+.cfg-settings-head > .cfg-policy-open {
+    width: auto;
+    margin: 0;
+    flex: 0 0 auto;
+    padding: 0.28rem 0.7rem;
+    font-size: 0.84rem;
+}
+/* nowrap, not wrap: the row is the one place where a second line is a layout
+   bug rather than a graceful fallback. It scrolls instead, so a narrow window
+   never silently re-orders the controls. */
+.cfg-root .cfg-settings-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    gap: 0.5rem 1.1rem;
+    padding-bottom: 0.1rem;
+}
+.cfg-root .cfg-settings-row > * { flex: 0 0 auto; }
+
+/* ── "what this run covers": seven fields, three rows ─────────────────────────
+   Added 2026-12-02 with the size-window picker. The block was six fields in two
+   rows of three; the seventh would have opened a third row holding one field and
+   two empty cells.
+
+   So SKUs spans the row instead. It is a paste box, and a paste box is the one
+   control that loses nothing by being wide and shallow -- while chips (fits,
+   windows) are dramatically worse narrow, which is why they keep their columns.
+   Three rows of 20 + 40px beats two rows plus an orphan.
+
+   Last in the file deliberately: `.cfg-root .pick-textarea { min-height: 76px }`
+   above would otherwise win on specificity. */
+.cfg-root .cfg-zone-scope > .cfg-field-wide { grid-column: 1 / -1; }
+/* `height`, not `min-height` alone: the textarea carries rows="3", and rows is what
+   sets its height -- a min-height below it changes nothing. It still grows on drag. */
+.cfg-root .cfg-field-flat .pick-textarea { min-height: 34px; height: 34px; }
+.cfg-root .cfg-field-flat { display: flex; align-items: baseline; gap: 0.8rem; }
+.cfg-root .cfg-field-flat > .cfg-field-head { flex: 0 0 auto; margin: 0; }
+.cfg-root .cfg-field-flat > .pick-paste {
+    flex: 1 1 auto; display: flex; gap: 0.6rem; align-items: center; min-width: 0;
+}
+.cfg-root .cfg-field-flat .pick-textarea { flex: 1 1 auto; min-width: 0; }
+.cfg-root .cfg-field-flat .pick-summary { flex: 0 0 auto; margin: 0; }
+
+/* The window chips are short and fixed in number, so they never need to wrap at
+   a width that holds "XS-S-M-L-XL-XXL" plus the All chip. */
+.cfg-root .cfg-zone-scope .pick-options { row-gap: 0.25rem; }
+
+/* ── saving a run's output (2026-12-02) ───────────────────────────────────────
+   Inside the Run output block, under the two links. Two buttons and one status
+   line: the status is where "already saved on ..." and "412 lines downloaded"
+   land, so neither button has to carry a message it cannot fit. */
+.cfg-save { margin-top: 0.5rem; padding-top: 0.45rem; border-top: 1px dashed var(--border-subtle, #e2e8f0); }
+.cfg-save-row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+.cfg-save-status { font-size: 0.78rem; margin: 0.3rem 0 0; color: var(--text-muted, #64748b); min-height: 1.1em; }
+.cfg-save-status.cfg-outcome-ok,
+.cfg-save-status.cfg-outcome-warn { padding: 0.25rem 0.5rem; border-left-width: 3px; border-left-style: solid; max-width: 90ch; }
+
+/* ---------------------------------------------------------------- Trends (redesign)
+ * The `.trend-*` singular prefix is the REDESIGNED tab; `.trends-*` plural above is the
+ * old run-over-run tab, kept because its maths module still exists for Diagnostics to
+ * adopt. Two prefixes one letter apart is a trap, so nothing here reuses a plural class.
+ */
+.trends-tab { display: flex; flex-direction: column; gap: 1.1rem; padding-bottom: 2rem; }
+
+.trend-scopebar { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.trend-select {
+    font: inherit;
+    font-size: 0.75rem;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 4px;
+    background: #fff;
+    color: #0f172a;
+}
+.trend-select--wide { min-width: 16rem; }
+
+.trend-band { display: flex; flex-direction: column; gap: 0.5rem; }
+.trend-band__head { display: flex; align-items: center; gap: 0.75rem; }
+.trend-band__title { font-size: 0.85rem; margin: 0; color: #0f172a; }
+.trend-note {
+    font-size: 0.7rem;
+    color: var(--missing, #94a3b8);
+    margin: 0;
+    max-width: 78ch;
+    line-height: 1.5;
+}
+.trend-error { font-size: 0.75rem; color: var(--al-red, #ef4444); max-width: 78ch; }
+
+/* Band 1. Fixed columns, not auto-fit: the cards are a row of comparable periods and
+ * letting them reflow to different widths makes the eye read size as significance. */
+.trend-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.5rem; }
+.trend-kpi {
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 6px;
+    padding: 0.5rem 0.65rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    background: #fff;
+}
+.trend-kpi--mtd { background: #f8fafc; }
+.trend-kpi__label {
+    font-size: 0.65rem;
+    letter-spacing: 0.05em;
+    font-weight: 600;
+    color: var(--missing, #94a3b8);
+    text-transform: uppercase;
+}
+.trend-kpi__value { font-size: 1.15rem; font-variant-numeric: tabular-nums; color: #0f172a; }
+.trend-kpi__sub { font-size: 0.68rem; color: #64748b; font-variant-numeric: tabular-nums; }
+
+/* Up is not automatically good and down is not automatically bad — a sales fall and a
+ * stock fall read opposite ways. These are directional colours, not verdict colours, so
+ * they stay muted and the card's own words carry the meaning. */
+.trend-delta { font-size: 0.72rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+.trend-delta--up { color: #0f766e; }
+.trend-delta--down { color: #b45309; }
+.trend-delta--flat, .trend-delta--none { color: var(--missing, #94a3b8); }
+
+/* Band 2. */
+.trend-insights { list-style: none; margin: 0; padding: 0; display: flex;
+    flex-direction: column; gap: 0.4rem; counter-reset: insight; }
+.trend-insight {
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-left: 3px solid #4c3fc7;
+    border-radius: 5px;
+    padding: 0.45rem 0.65rem;
+    background: #fff;
+}
+/* A promoted card is a child scope surfacing on a parent panel. It is marked because
+ * "Uttar Pradesh" appearing on the company panel is otherwise indistinguishable from a
+ * company-wide finding, which is a different claim entirely. */
+.trend-insight--promoted { border-left-color: #b45309; background: #fffbf5; }
+.trend-insight__head { display: flex; align-items: baseline; gap: 0.6rem; }
+.trend-insight__rule {
+    font-size: 0.63rem;
+    letter-spacing: 0.06em;
+    font-weight: 700;
+    color: #4c3fc7;
+    text-transform: uppercase;
+}
+.trend-insight--promoted .trend-insight__rule { color: #b45309; }
+.trend-insight__where { font-size: 0.78rem; font-weight: 600; color: #0f172a; }
+.trend-insight__value {
+    margin-left: auto;
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+    color: #0f172a;
+}
+.trend-insight__evidence {
+    margin: 0.25rem 0 0;
+    font-size: 0.7rem;
+    color: #475569;
+    line-height: 1.5;
+}
+
+/* Band 3. */
+.trend-pills { display: flex; gap: 0.25rem; margin-left: auto; }
+.trend-pill {
+    font: inherit;
+    font-size: 0.68rem;
+    padding: 0.15rem 0.5rem;
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 999px;
+    background: #fff;
+    color: #475569;
+    cursor: pointer;
+}
+.trend-pill.is-active { background: #4c3fc7; border-color: #4c3fc7; color: #fff; }
+.trend-chart { width: 100%; }
+
+/* Band 4. */
+.trend-table { width: 100%; border-collapse: collapse; font-size: 0.72rem; }
+.trend-table th {
+    text-align: left;
+    font-weight: 600;
+    color: var(--missing, #94a3b8);
+    letter-spacing: 0.04em;
+    border-bottom: 1px solid var(--border-subtle, #e2e8f0);
+    padding: 0.3rem 0.5rem;
+}
+.trend-table td { padding: 0.25rem 0.5rem; border-bottom: 1px solid #f1f5f9;
+    font-variant-numeric: tabular-nums; text-align: right; }
+.trend-table th:not(:first-child) { text-align: right; }
+.trend-table__fit { text-align: left; font-weight: 600; color: #334155; }
+.trend-gap { font-weight: 600; }
+.trend-gap--short { color: #b45309; }   /* sells more of the mix than it holds */
+.trend-gap--long { color: #0f766e; }    /* holds more of the mix than it sells */
+
+.trend-caveats { font-size: 0.7rem; color: #475569; }
+.trend-caveats summary { cursor: pointer; color: var(--missing, #94a3b8); font-weight: 600; }
+.trend-caveats ul { margin: 0.4rem 0 0; padding-left: 1.1rem; line-height: 1.6; max-width: 78ch; }
+
+@media (max-width: 1100px) {
+    .trend-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .trend-select--wide { min-width: 10rem; }
+}

@@ -10,7 +10,7 @@ Two ways this runs:
     uploads just those two and skips the rest.
   - Manual (local, after re-running the allocation notebooks): run this directly from
     this folder. All four files that exist locally get uploaded, including the
-    allocation_data_*.js files server_build.py never touches.
+    Store Health payloads. (The allocation_data_*.js files were retired in P11.)
 
 Needs (env vars -- never hardcode these):
   CLOUDFLARE_ACCOUNT_ID
@@ -30,8 +30,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = [
     ("data.js", "const STORE_HEALTH_DATA_DENIMS", "denims.json"),
     ("trousers_data.js", "const STORE_HEALTH_DATA_TROUSERS", "trousers.json"),
-    ("allocation_data_denims.js", 'window.ALLOCATION_DATA["denims"]', "allocation-denims.json"),
-    ("allocation_data_trousers.js", 'window.ALLOCATION_DATA["trousers"]', "allocation-trousers.json"),
+    # P11: allocation_data_denims.js / allocation_data_trousers.js are no longer
+    # uploaded. Nothing reads them -- /api/data/allocation-* is retired and the two pages
+    # that used them live on /v2/ now, reading per-run payloads. Uploading ~6.5 MB on
+    # every Store Health refresh for data no screen opens is the whole cost this removes.
 ]
 
 

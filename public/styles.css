@@ -136,6 +136,26 @@ body {
     color: white;
 }
 
+/* Link out to the V2 shell at /v2/ (rehaul P5), where Allocation Intelligence was
+   replaced by the Allocation Run tab. Matches .nav-link but is a real anchor and
+   deliberately carries a different class -- initAllocation() binds a data-page click
+   handler to every .nav-link. */
+.nav-link-v2 {
+    padding: 0.4rem 1rem;
+    border-radius: 6px;
+    color: var(--text-muted);
+    font-family: 'Inter', sans-serif;
+    font-size: 0.875rem;
+    font-weight: 500;
+    text-decoration: none;
+    transition: all 0.18s;
+}
+
+.nav-link-v2:hover {
+    background: #f1f5f9;
+    color: var(--text-main);
+}
+
 .nav-meta {
     margin-left: auto;
     font-size: 0.75rem;

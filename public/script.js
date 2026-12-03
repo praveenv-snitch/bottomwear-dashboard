@@ -197,6 +197,81 @@ const MISSING_TEXT = '—';
 
 // Adds v to a running total. A missing contributor makes the whole total unknown (null),
 // because a partial sum silently understates it.
+/* ── re-homed from allocation_script.js in P11 ─────────────────────────────
+ *
+ * These three belonged to Store Health all along and only lived in
+ * allocation_script.js by accident of history. index.html carried an explicit warning
+ * about it:
+ *
+ *   "allocation_script.js:1591 holds the ONLY binding for .alloc-cat-btn, and its step 2
+ *    calls switchTab() -- so it owns the toggle that switches STORE HEALTH between Jeans
+ *    and Trousers. Deleting the file breaks the one page that must not break."
+ *
+ * It did exactly that: the category toggle went dead when the file was deleted, caught
+ * by clicking it. Re-homed here, stripped of the allocation half (loadAllocCategory,
+ * flippedStores, cardSortState) which went with the retired pages.
+ */
+
+function shortStoreName(name) {
+    if (!name) return '';
+    let res = name;
+    // Remove "Snitch - " if present
+    if (res.toUpperCase().startsWith('SNITCH - ')) {
+        res = res.substring(9);
+    }
+    // Remove "COCO - ", "FOCO - ", "COFO - ", "SIS - " if present
+    const prefixes = ['COCO - ', 'FOCO - ', 'COFO - ', 'SIS - '];
+    for (const prefix of prefixes) {
+        if (res.toUpperCase().startsWith(prefix)) {
+            res = res.substring(prefix.length);
+            break;
+        }
+    }
+    return res.trim();
+}
+
+function updateHeaderRunDate() {
+    const badge = document.getElementById('alloc-run-date-badge');
+    if (!badge) return;
+    // Store Health is the only page left, so the run date always comes from its own
+    // payload. The old version branched on which of three pages was active and fell back
+    // to ALLOCATION_DATA; both the other pages and that payload are gone.
+    const activeCatBtn = document.querySelector('.alloc-cat-btn.active');
+    const cat = activeCatBtn ? activeCatBtn.dataset.cat : 'denims';
+    const healthData = (cat === 'trousers' || cat === 'trouser')
+        ? (typeof STORE_HEALTH_DATA_TROUSERS !== 'undefined' ? STORE_HEALTH_DATA_TROUSERS : null)
+        : (typeof STORE_HEALTH_DATA_DENIMS !== 'undefined' ? STORE_HEALTH_DATA_DENIMS : null);
+    const dateStr = healthData && healthData.run_date ? healthData.run_date : '';
+    // timeStr is blank for any data built before run_time existed -- degrades to date-only.
+    const timeStr = healthData && healthData.run_time ? healthData.run_time : '';
+    badge.textContent = dateStr ? `Run: ${dateStr}${timeStr ? ' ' + timeStr : ''}` : '';
+}
+
+// THE toggle that switches Store Health between Jeans and Trousers. Its two allocation
+// steps are gone; what remains is the active class and the switchTab call, which is all
+// Store Health ever needed from it.
+function initCategoryToggle() {
+    document.querySelectorAll('.alloc-cat-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('.alloc-cat-btn')
+                .forEach(b => b.classList.toggle('active', b === btn));
+            // switchTab expects "denim" or "trousers", not the button's "denims".
+            switchTab(btn.dataset.cat === 'denims' ? 'denim' : 'trousers');
+            updateHeaderRunDate();
+        });
+    });
+    updateHeaderRunDate();
+}
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initCategoryToggle);
+} else {
+    // data-loader.js appends this script at the end of boot, so DOMContentLoaded has
+    // usually already fired by the time we get here -- binding on it alone would mean
+    // the toggle silently never binds.
+    initCategoryToggle();
+}
+
 function addNullable(acc, v) {
     if (acc === null) return null;
     const n = num(v);
@@ -284,33 +359,21 @@ function missingCell(reason) {
 
 function enrichStoresWithZone(stores) {
     if (!stores) return [];
-    const zoneMap = {};
-    if (typeof ALLOCATION_DATA !== 'undefined') {
-        if (ALLOCATION_DATA.denims && ALLOCATION_DATA.denims.stores) {
-            ALLOCATION_DATA.denims.stores.forEach(s => {
-                if (s.store_name && s.zone) {
-                    zoneMap[s.store_name.trim().toUpperCase()] = s.zone.trim().toUpperCase();
-                }
-            });
-        }
-        if (ALLOCATION_DATA.trousers && ALLOCATION_DATA.trousers.stores) {
-            ALLOCATION_DATA.trousers.stores.forEach(s => {
-                if (s.store_name && s.zone) {
-                    zoneMap[s.store_name.trim().toUpperCase()] = s.zone.trim().toUpperCase();
-                }
-            });
-        }
-    }
+    // Zone now arrives ON THE STORE ROW, from STORE_CATEGORY_DELTA.ZONE, written by
+    // server_build.py on every build and keyed by BRANCH CODE at source.
+    //
+    // It used to be looked up in the ALLOCATION_DATA payload by STORE NAME -- a string
+    // match between two separately-built datasets, which is how a renamed or
+    // differently-spaced store silently lost its zone. Reading the field the builder
+    // already puts here removes both the second payload (P11) and the name matching.
+    //
+    // A store whose zone the source does not carry stays UNKNOWN and is VISIBLE as such
+    // in the filter. That was already the behaviour for an unmatched name, and it is the
+    // honest one: the previous-previous version guessed from a hardcoded city list with a
+    // silent SOUTH catch-all, which mislabelled every store it did not recognise.
     stores.forEach(store => {
-        const cleanName = (store.storeName || '').trim().toUpperCase();
-        if (zoneMap[cleanName]) {
-            store.zone = zoneMap[cleanName];
-        } else {
-            // No zone in ALLOCATION_DATA. Previously fell back to a hardcoded city-substring
-            // list with a silent SOUTH catch-all, which mislabelled every unmatched store.
-            // An unknown zone is now visible rather than guessed.
-            store.zone = 'UNKNOWN';
-        }
+        const zone = String(store.zone || '').trim().toUpperCase();
+        store.zone = zone || 'UNKNOWN';
     });
     return stores;
 }
@@ -1921,98 +1984,14 @@ function exportDashboardToExcel(exportType = 'all') {
         XLSX.utils.book_append_sheet(wb, wsInfo, "Export Info");
     }
 
-    // 2. ALLOCATION SUMMARY SHEET
-    const currentAllocData = typeof allocData !== 'undefined' && allocData ? allocData : (typeof ALLOCATION_DATA !== 'undefined' ? (currentCategory === 'TROUSERS' ? ALLOCATION_DATA.trousers : ALLOCATION_DATA.denims) : null);
-
-    if ((exportType === 'all' || exportType === 'alloc') && currentAllocData && currentAllocData.stores) {
-        const allocRows = currentAllocData.stores.map(s => ({
-            'Priority Rank': s.priority_rank || '',
-            'Store Name': s.store_name || '',
-            'Zone': s.zone || '',
-            'Cluster': s.cluster || '',
-            'POC': s.poc || '',
-            'Scheduled Day': s.scheduled_day || '',
-            'Total Need': s.need || 0,
-            'L1 Same Allocated': s.l1_same || 0,
-            'L1 Cross Allocated': s.l1_cross || 0,
-            'L2 Same Allocated': s.l2_same || 0,
-            'L2 Cross Allocated': s.l2_cross || 0,
-            'Total Allocated': (s.l1_allocated || 0) + (s.l2_allocated || 0),
-            'Unfilled Need': s.unfilled || 0,
-            'Fulfillment %': typeof s.fulfillment_pct === 'number' ? s.fulfillment_pct.toFixed(1) + '%' : s.fulfillment_pct,
-            'Status': s.status || ''
-        }));
-        if (allocRows.length > 0) {
-            const wsAlloc = XLSX.utils.json_to_sheet(allocRows);
-            XLSX.utils.book_append_sheet(wb, wsAlloc, "Allocation Summary");
-        }
-    }
-
-    // 3. STORE SKU DISPATCH MAPPING SHEET
-    if ((exportType === 'all' || exportType === 'alloc' || exportType === 'mapping') && currentAllocData && currentAllocData.mapping) {
-        const mappingRows = currentAllocData.mapping.map(m => ({
-            'Priority Rank': m.priority_rank || '',
-            'Store Name': m.store_name || '',
-            'Zone': m.zone || '',
-            'Cluster': m.cluster || '',
-            'POC': m.poc || '',
-            'Facility': m.facility || '',
-            'Fit': m.fit || '',
-            'SKU Group': m.sku_group || '',
-            'Option Type': m.option_type || '',
-            'Allocated Qty': m.alloc_qty || 0,
-            'WH Inventory': m.wh_inv || 0,
-            'Depth Required': m.depth_required || 0,
-            'Allocation Pass': m.pass || '',
-            'Inventory Status': m.inv_status || ''
-        }));
-        if (mappingRows.length > 0) {
-            const wsMap = XLSX.utils.json_to_sheet(mappingRows);
-            XLSX.utils.book_append_sheet(wb, wsMap, "Dispatch Mapping");
-        }
-    }
-
-    // 4. WAREHOUSE SKU DISPATCH SHEET
-    // ALLOCATION_DATA.warehouses is an OBJECT keyed by zone ({NORTH: [...], SOUTH: [...]}),
-    // not an array of {warehouse, skus}. The old code called .forEach on it, which threw and
-    // killed the whole export -- this is why the button produced no file at all.
-    if ((exportType === 'all' || exportType === 'alloc' || exportType === 'wh') && currentAllocData && currentAllocData.warehouses) {
-        const whRows = [];
-        const whData = currentAllocData.warehouses;
-        const zones = Array.isArray(whData) ? null : Object.keys(whData);
-        if (zones) {
-            zones.forEach(zone => {
-                (whData[zone] || []).forEach(sku => {
-                    whRows.push({
-                        'Zone': zone,
-                        'SKU Group': sku.sku_group || '',
-                        'Fit': sku.fit || '',
-                        'Allocation Status': sku.alloc_status || '',
-                        'XS': xv(sku.xs), 'S': xv(sku.s), 'M': xv(sku.m),
-                        'L': xv(sku.l), 'XL': xv(sku.xl), 'XXL': xv(sku.xxl),
-                        'Total Units': xv(sku.total_units),
-                        'Stores Served': xv(sku.stores_served)
-                    });
-                });
-            });
-        }
-        if (whRows.length > 0) {
-            const wsWH = XLSX.utils.json_to_sheet(whRows);
-            XLSX.utils.book_append_sheet(wb, wsWH, "Warehouse Dispatch");
-        }
-    }
-
-    // 5. TODAY ELIGIBLE STORES SHEET
-    if ((exportType === 'all' || exportType === 'alloc') && typeof window.ELIGIBLE_STORES !== 'undefined' && window.ELIGIBLE_STORES.length > 0) {
-        const eligibleRows = window.ELIGIBLE_STORES.map(e => ({
-            'Branch Code': e.branch_code || '',
-            'Store Name': e.store_name || '',
-            'Scheduled Day': e.scheduled_day || '',
-            'Has Override': e.has_override || ''
-        }));
-        const wsEligible = XLSX.utils.json_to_sheet(eligibleRows);
-        XLSX.utils.book_append_sheet(wb, wsEligible, "Eligible Stores");
-    }
+    // The Allocation Summary, Dispatch Mapping, Warehouse SKU and Eligible Stores sheets
+    // were removed in P11 with the ALLOCATION_DATA payload they read from. Allocation
+    // Intelligence and Store Mapping were retired from this page in P6; these four sheets
+    // were the last thing still reading their data, and keeping them alive meant shipping
+    // a 6.5 MB payload on every page load for an export nobody could reach a button for.
+    //
+    // The same information, per run and reconciled, is on /v2/ -- Allocation Run and
+    // Warehouse Dispatch both have their own Export. THIS export is Store Health's.
 
     if (wb.SheetNames.length === 0) {
         alert('No data available to export.');
@@ -2113,14 +2092,27 @@ async function startDataRefresh(btn) {
     }
 
     const startedPolling = Date.now();
-    const maxPollMs = 4 * 60 * 1000; // give up watching after 4 minutes; the run may still finish
+    // FOUR MINUTES WAS SHORTER THAN THE JOB. refresh-data.yml checks out, installs
+    // snowflake-connector + pandas + numpy + boto3 (a minute or two on its own), runs the
+    // whole Snowflake build and then uploads to R2 -- comfortably past four minutes on a
+    // normal day. The old cap turned that into "Still running…" and the page never
+    // reloaded itself, so the only way to see the new numbers was to reload by hand.
+    // Twenty minutes is past any run this workflow has needed; the cap exists to stop an
+    // abandoned tab polling for ever, not to guess the duration.
+    const maxPollMs = 20 * 60 * 1000;
 
     const poll = async () => {
-        const elapsedS = Math.round((Date.now() - startedPolling) / 1000);
-        setLabel(`Refreshing… (${elapsedS}s)`);
+        const elapsedMs = Date.now() - startedPolling;
+        const elapsedS = Math.round(elapsedMs / 1000);
+        setLabel(elapsedS < 90 ? `Refreshing… (${elapsedS}s)`
+            : `Refreshing… (${Math.floor(elapsedS / 60)}m ${elapsedS % 60}s)`);
 
-        if (Date.now() - startedPolling > maxPollMs) {
-            setLabel('Still running…', 'Taking longer than expected -- check GitHub Actions.');
+        // Poll every 5s while a fast run could still finish, then ease off: a 20-minute
+        // watch at 5s is 240 requests through the Worker to GitHub for no added accuracy.
+        const nextDelay = elapsedMs < 2 * 60 * 1000 ? 5000 : 10000;
+
+        if (elapsedMs > maxPollMs) {
+            setLabel('Still running…', 'Over 20 minutes -- check GitHub Actions for this run.');
             btn.disabled = false;
             return;
         }
@@ -2131,7 +2123,7 @@ async function startDataRefresh(btn) {
             run = await res.json();
         } catch (err) {
             console.error('Refresh status check failed', err);
-            setTimeout(poll, 5000);
+            setTimeout(poll, nextDelay);
             return;
         }
 
@@ -2146,13 +2138,21 @@ async function startDataRefresh(btn) {
         // showing as the latest) -- keep polling until GitHub reflects the one we just fired.
         const isOurRun = run.created_at && new Date(run.created_at).getTime() >= triggeredAt;
         if (!isOurRun || run.status !== 'completed') {
-            setTimeout(poll, 5000);
+            setTimeout(poll, nextDelay);
             return;
         }
 
         if (run.conclusion === 'success') {
             setLabel('Refreshed! Reloading…');
-            setTimeout(() => window.location.reload(), 1200);
+            // NOT `location.reload()`. The Worker serves site assets with
+            // `max-age=300`, so a plain reload inside that window can re-run the OLD
+            // script.js against the new data. A fresh URL cannot hit that cache. The
+            // data itself is `no-store` and was never the stale part.
+            setTimeout(() => {
+                const fresh = new URL(window.location.href);
+                fresh.searchParams.set('refreshed', String(Date.now()));
+                window.location.replace(fresh.toString());
+            }, 1200);
         } else {
             setLabel('Refresh failed', `Run ${run.conclusion || 'did not succeed'} -- see ${run.html_url || 'GitHub Actions'}.`);
             btn.disabled = false;

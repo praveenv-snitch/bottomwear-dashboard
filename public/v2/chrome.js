@@ -1,0 +1,354 @@
+// The one 44px global bar:
+//
+//   nav | category | run picker | vs | delta | gate chip | freshness | export
+//
+// The run picker is populated from `runs_index` BEFORE any run payload loads, so it works
+// on a cold page and a blocked run can be chosen without first fetching it. Blocked runs
+// are listed and tagged -- hiding them is how evidence gets lost -- but are never the
+// default selection.
+//
+// Comparison mode replaces values in place rather than adding delta columns. The Part 1
+// table is a sticky two-row thead with sticky first columns at 12.5px and is already at
+// its width budget; doubling the columns destroys the thing that makes it readable. So
+// the mode has to be unmistakable by other means: a 3px left-edge strip, a persistent
+// pill with an x, and caret glyphs -- NOT red/green, because direction is not valence
+// here. Unfilled falling is good; need falling may not be.
+
+import { TABS } from './hashstate.js';
+import { MISSING, categoryLabel, fmtPct, fmtTimestamp, isScoped, scopeNote, scopeSummary } from './format.js';
+
+export class Chrome {
+    constructor(root, state) {
+        this.root = root;
+        this.state = state;
+        this.index = null;
+        this.el = null;
+    }
+
+    mount() {
+        const bar = document.createElement('header');
+        bar.className = 'v2-chrome';
+
+        // A hamburger and a title, the way Store Health does it, instead of a row of six
+        // tabs plus a category toggle plus five run controls. The nav was costing a
+        // permanent band across the top of every screen to show six words.
+        this.menuButton = document.createElement('button');
+        this.menuButton.type = 'button';
+        this.menuButton.className = 'chrome-menu-btn';
+        this.menuButton.setAttribute('aria-label', 'Tabs');
+        this.menuButton.setAttribute('aria-expanded', 'false');
+        this.menuButton.textContent = '\u2630';
+        this.menuButton.addEventListener('click', () => this.toggleMenu());
+        bar.appendChild(this.menuButton);
+
+        this.title = document.createElement('h1');
+        this.title.className = 'chrome-title';
+        bar.appendChild(this.title);
+
+        // Kept as a handle: on Run Configuration the FORM owns the category -- it is a
+        // field of the run you are about to fire -- and two controls for one value that
+        // disagree on which is authoritative is the worst of both.
+        this.categoryToggle = this.buildCategory();
+        bar.appendChild(this.categoryToggle);
+
+        // Everything about VIEWING a past run. Hidden on Run Configuration, which is
+        // about the NEXT one -- a run picker there invites you to pick a run you are not
+        // about to touch.
+        const right = document.createElement('div');
+        right.className = 'chrome-right chrome-run-controls';
+        this.runPicker = this.buildSelect('chrome-run', 'run');
+        this.vsPicker = this.buildSelect('chrome-vs', 'vs', '— compare with —');
+        right.appendChild(labelled('RUN', this.runPicker));
+        right.appendChild(labelled('VS', this.vsPicker));
+        right.appendChild(this.buildDeltaToggle());
+        this.gateChip = span('chrome-gate');
+        this.freshness = span('chrome-freshness');
+        right.appendChild(this.gateChip);
+        right.appendChild(this.freshness);
+        right.appendChild(this.buildExport());
+        bar.appendChild(right);
+        this.runControls = right;
+
+        // The same run, stated rather than offered for changing.
+        this.runRef = span('chrome-runref');
+        bar.appendChild(this.runRef);
+
+        this.menu = this.buildNav();
+        this.menu.classList.add('chrome-menu');
+        this.menu.hidden = true;
+        bar.appendChild(this.menu);
+
+        // The Run Configuration tab owns the run state and broadcasts it; the chrome
+        // only draws the dot. One source, two renderers -- the alternative is the two
+        // disagreeing about whether a run is going.
+        this._onRunState = (event) => this.renderRunDot(event.detail);
+        document.addEventListener('v2:runstate', this._onRunState);
+
+        this.banner = document.createElement('div');
+        this.banner.className = 'v2-banner v2-banner-hidden';
+
+        this.root.prepend(this.banner);
+        this.root.prepend(bar);
+        this.el = bar;
+        return bar;
+    }
+
+    toggleMenu(force) {
+        const open = force !== undefined ? force : this.menu.hidden;
+        this.menu.hidden = !open;
+        this.menuButton.setAttribute('aria-expanded', String(open));
+        if (open && !this._onOutside) {
+            this._onOutside = (event) => {
+                if (!this.menu.contains(event.target) && event.target !== this.menuButton) {
+                    this.toggleMenu(false);
+                }
+            };
+            setTimeout(() => document.addEventListener('click', this._onOutside), 0);
+        } else if (!open && this._onOutside) {
+            document.removeEventListener('click', this._onOutside);
+            this._onOutside = null;
+        }
+    }
+
+    /**
+     * The chrome is not the same on every tab.
+     *
+     * Five of the six screens READ a published run, so the run picker is their primary
+     * control. Run Configuration WRITES the next one, where a picker for choosing which
+     * past run to look at is at best noise and at worst an invitation to think the run
+     * you picked is the one you are about to fire. It is hidden there, and the run the
+     * page is reading its vocabularies from is stated in the corner instead.
+     */
+    applyMode(tab, record) {
+        const configuring = tab === 'config';
+        this.el.classList.toggle('is-configuring', configuring);
+        if (this.runControls) this.runControls.hidden = configuring;
+        const label = (TABS.find((t) => t.id === tab) || {}).label || 'Allocation';
+        this.title.textContent = configuring ? 'Run configuration' : label;
+        // The category is a field of the form on this tab; the chrome toggle would be a
+        // second control for the same value, and the two would race.
+        if (this.categoryToggle) this.categoryToggle.hidden = configuring;
+        if (this.runRef) {
+            this.runRef.hidden = !configuring;
+            // A date and time, as a badge. The sentence it replaced ("settings read
+            // from ...") explained a mechanism nobody needs narrated every time.
+            const ts = String((record && record.as_of_ts) || '');
+            this.runRef.textContent = configuring && ts
+                ? `${ts.slice(0, 10)} ${ts.slice(11, 16)}`
+                : '';
+            this.runRef.title = ts
+                ? 'The published run these settings and vocabularies were read from.'
+                : '';
+        }
+    }
+
+    buildNav() {
+        const nav = document.createElement('nav');
+        nav.className = 'chrome-nav';
+        this.navButtons = new Map();
+        for (const tab of TABS) {
+            // Run Configuration sits right of a divider with a gear: it is an operator
+            // tool, not an analysis tab, and an executive should see four analysis tabs
+            // plus Store Health without it competing for attention.
+            if (tab.operator) nav.appendChild(div('chrome-nav-divider'));
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `chrome-tab${tab.operator ? ' chrome-tab-operator' : ''}`;
+            btn.dataset.tab = tab.id;
+            btn.textContent = tab.operator ? `⚙ ${tab.label}` : tab.label;
+            btn.addEventListener('click', () => {
+                this.state.patch({}, { tab: tab.id });
+                if (this.menu) this.toggleMenu(false);
+            });
+            // An allocation takes 8-17 minutes. The dot is what makes leaving this tab
+            // safe: without it the only way to know the job is alive is to stay put.
+            if (tab.operator) {
+                this.runDot = span('chrome-run-dot');
+                this.runDot.hidden = true;
+                this.runDot.title = 'an allocation is running';
+                btn.appendChild(this.runDot);
+            }
+            nav.appendChild(btn);
+            this.navButtons.set(tab.id, btn);
+        }
+        return nav;
+    }
+
+    buildCategory() {
+        const wrap = div('chrome-category');
+        this.catButtons = new Map();
+        for (const key of ['jeans', 'trousers']) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'chrome-cat';
+            btn.dataset.cat = key;
+            btn.textContent = categoryLabel(key);
+            // Switching category invalidates the selected run and the comparison: a run
+            // id belongs to exactly one category, and carrying it across would request a
+            // key that does not exist.
+            btn.addEventListener('click', () => this.state.patch({ cat: key, run: '', vs: '', delta: '' }));
+            wrap.appendChild(btn);
+            this.catButtons.set(key, btn);
+        }
+        return wrap;
+    }
+
+    buildSelect(className, param, placeholder = null) {
+        const select = document.createElement('select');
+        select.className = className;
+        select.addEventListener('change', () => this.state.patch({ [param]: select.value }));
+        select.dataset.placeholder = placeholder || '';
+        return select;
+    }
+
+    buildDeltaToggle() {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'chrome-delta';
+        btn.textContent = 'Δ';
+        btn.title = 'Comparison mode: replace values with the change against the vs run';
+        btn.addEventListener('click', () => {
+            const on = this.state.get('delta') === '1';
+            this.state.patch({ delta: on ? '' : '1' });
+        });
+        this.deltaButton = btn;
+        return btn;
+    }
+
+    buildExport() {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'chrome-export';
+        btn.textContent = 'Export';
+        btn.disabled = true; // wired to /api/run/{cat}/{run}/export/{file} from P5
+        return btn;
+    }
+
+    setIndex(index) {
+        this.index = index;
+        this.fillPickers();
+    }
+
+    fillPickers() {
+        const cat = this.state.get('cat') || 'trousers';
+        const runs = ((this.index && this.index.runs) || [])
+            .filter((r) => r.category === cat)
+            .sort((a, b) => String(b.as_of_ts).localeCompare(String(a.as_of_ts)));
+
+        for (const [select, placeholder] of [[this.runPicker, null], [this.vsPicker, 'none']]) {
+            select.textContent = '';
+            if (placeholder) select.appendChild(option('', placeholder));
+            for (const r of runs) select.appendChild(option(r.run_id, runLabel(r)));
+        }
+    }
+
+    /** Reflect the current hash into the bar. Never the other way round. */
+    update() {
+        const cat = this.state.get('cat') || 'trousers';
+        for (const [id, btn] of this.navButtons) btn.classList.toggle('is-active', id === this.state.tab);
+        for (const [key, btn] of this.catButtons) btn.classList.toggle('is-active', key === cat);
+
+        this.fillPickers();
+        this.runPicker.value = this.state.get('run') || '';
+        this.vsPicker.value = this.state.get('vs') || '';
+
+        const delta = this.state.get('delta') === '1' && !!this.state.get('vs');
+        this.deltaButton.classList.toggle('is-active', delta);
+        this.root.classList.toggle('is-comparing', delta);
+
+        const record = this.currentRecord();
+        this.renderGate(record);
+        this.freshness.textContent = record ? fmtTimestamp(record.as_of_ts) : MISSING;
+        this.renderBanner(record);
+        this.applyMode(this.state.tab, record);
+    }
+
+    currentRecord() {
+        const runId = this.state.get('run');
+        const cat = this.state.get('cat') || 'trousers';
+        if (!runId || !this.index) return null;
+        return this.index.runs.find((r) => r.run_id === runId && r.category === cat) || null;
+    }
+
+    renderGate(record) {
+        this.gateChip.className = 'chrome-gate';
+        if (!record) { this.gateChip.textContent = MISSING; return; }
+        const { passed, total, failed } = record.gates;
+        const ok = failed === 0 && record.run_status === 'PASS';
+        this.gateChip.classList.add(ok ? 'gate-pass' : 'gate-fail');
+        this.gateChip.textContent = `${ok ? '●' : '▲'} ${record.run_status} ${passed}/${total}`;
+        this.gateChip.title = failed ? `failed: ${record.gates.failed_checks.join(', ')}` : 'all gates passed';
+    }
+
+    renderRunDot(state) {
+        if (!this.runDot) return;
+        const running = Boolean(state && state.active);
+        this.runDot.hidden = !running;
+        // The phase rides in the tooltip, so hovering answers "how far along?" without
+        // navigating back to the tab.
+        this.runDot.title = running && state.phase
+            ? `allocation running: ${String(state.phase).replace(/_/g, ' ')}`
+            : 'an allocation is running';
+    }
+
+    renderBanner(record) {
+        // Two independent warnings, and a run can carry both: a blocked run says its
+        // operational files were withheld, a scoped run says its numbers are a subset.
+        // Neither hides data. The published evidence is correct in both cases, and that
+        // is the whole reason P0a made a blocked run write a bundle at all.
+        const notes = [];
+        // Both notes describe the run being VIEWED. On Run Configuration nothing is being
+        // viewed, so they are two lines of warning about something you are not doing.
+        if (this.state.tab === 'config') {
+            this.banner.classList.add('v2-banner-hidden');
+            this.banner.textContent = '';
+            return;
+        }
+        if (record && record.run_status !== 'PASS') {
+            notes.push('Evidence below is published and correct. Operational files were '
+                + "withheld and this run is not 'latest'.");
+        }
+        if (isScoped(record)) notes.push(scopeNote(record));
+        this.banner.classList.toggle('v2-banner-hidden', notes.length === 0);
+        this.banner.textContent = notes.join('  ·  ');
+    }
+}
+
+function runLabel(r) {
+    const fill = r.headline && r.headline.fill_pct !== undefined ? fmtPct(r.headline.fill_pct) : MISSING;
+    const need = r.headline ? r.headline.need_options : null;
+    const status = r.run_status === 'PASS' ? '● PASS' : `▲ ${r.run_status}`;
+    // The option count is the number most likely to be misread across a scoped run and a
+    // full one, so the marker rides directly behind it rather than at the head of the row.
+    const scope = isScoped(r) ? ` · ◆ SCOPED ${scopeSummary(r)}` : '';
+    return `${fmtTimestamp(r.as_of_ts)} · ${categoryLabel(r.category).toUpperCase()} · ${fill} · ${status} · ${need === null ? MISSING : need} opt${scope}`;
+}
+
+function option(value, text) {
+    const o = document.createElement('option');
+    o.value = value;
+    o.textContent = text;
+    return o;
+}
+
+function div(className) {
+    const el = document.createElement('div');
+    el.className = className;
+    return el;
+}
+
+function span(className) {
+    const el = document.createElement('span');
+    el.className = className;
+    return el;
+}
+
+function labelled(label, control) {
+    const wrap = div('chrome-field');
+    const l = document.createElement('label');
+    l.className = 'chrome-field-label';
+    l.textContent = label;
+    wrap.appendChild(l);
+    wrap.appendChild(control);
+    return wrap;
+}

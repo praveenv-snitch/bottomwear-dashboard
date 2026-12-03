@@ -19,3 +19,6 @@ PAT*TOKEN*
 /trousers_data.js
 /allocation_data_denims.js
 /allocation_data_trousers.js
+
+# Dev-only saved-orders store (dev/serve.py stand-in for the R2 saved_runs/ prefix).
+dev/saved-runs/

@@ -1,0 +1,19 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dashboard-v2",
+      "runtimeExecutable": "C:/Users/Yash/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe",
+      "runtimeArgs": ["dev/serve.py"],
+      "port": 8791,
+      "url": "http://127.0.0.1:8791"
+    },
+    {
+      "name": "dashboard-v2-trends",
+      "runtimeExecutable": "C:/Users/Yash/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe",
+      "runtimeArgs": ["dev/serve.py", "8795"],
+      "port": 8795,
+      "url": "http://127.0.0.1:8795"
+    }
+  ]
+}

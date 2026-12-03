@@ -1,0 +1,38 @@
+# Front-end checks. Runs on every push and PR, including the rehaul branch, and is
+# deliberately separate from deploy.yml -- deploy runs only on main, so a check wired
+# into it would never see a rehaul commit until the merge, which is the point at which
+# finding a problem is least useful.
+#
+# No npm install, no lockfile, no node_modules: both scripts are plain ESM with nothing
+# but the Node standard library behind them. Keeping it that way is what lets the Worker
+# stay a single paste-deployable file.
+
+name: CI (dashboard front-end)
+
+on:
+  push:
+    branches: [main, rehaul-part2]
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # Scope is public/v2/** only -- the V2 code. index.html and allocation_script.js
+      # keep their existing inline styles and are cleaned as each section is rewritten
+      # (P5, P6); linting them today would fail the build over ~100 occurrences in files
+      # scheduled for deletion. This holds the line on new code.
+      - name: Inline-style lint (public/v2)
+        run: node dev/lint_inline_styles.mjs .
+
+      - name: Worker tests
+        run: node src/worker.test.mjs
+
+      - name: V2 foundation tests
+        run: node dev/v2.test.mjs

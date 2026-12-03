@@ -1,0 +1,1409 @@
+// Tab D - Run Configuration.
+//
+// The one question: *what will the next run use, and what changed?*
+//
+// FOUR BLOCKS, laid out two across rather than stacked. Stacked, the form was 1,290px on
+// a 768px screen -- every run meant scrolling past the settings to reach the button that
+// uses them, and the "before you run" summary was never on screen at the same time as the
+// selectors it was summarising. Two columns put the whole form on one screen, which is
+// the point of a form: see every choice, then commit.
+//
+//   col 1   what this run covers      selectors        this run only
+//           run settings              one row          this run only
+//   col 2   leave out of this run     exclusions       this run only -- never policy
+//           before you run            net + diff       read-only, derived
+//           validate and run          the button       the commit
+//
+// Exclusions sit OPPOSITE the selectors they mirror rather than beneath them, because the
+// question they answer -- "of what I just picked, what comes out?" -- is only answerable
+// with both in view. `resolveNet()` states the winner; exclude always wins.
+//
+// Policy and constants live in a side drawer. They are reference, not choices, and 697px
+// of reference inline was what pushed the Run button off the screen in the first place.
+
+import { MISSING, fmtInt } from '../format.js';
+import { Frame, forEachRow } from '../columnar.js';
+import {
+    LOCKED_SETTINGS, RUN_SETTINGS, SCOPE_DIMENSIONS, SIZE_WINDOW_KEYS, carryOverWarning,
+    configDiff, depthLadder, dimensionsFromRun, exclusionLanes, policyGroups, resolveValue,
+} from '../components/runconfig.js';
+import { PHASES, Runner, buildDispatchBody, phaseIndex, recallToken, windowSelection }
+    from '../components/runner.js';
+import { dedupe, parsePasted, pasteList, resolveNet, searchMultiSelect, segmented }
+    from '../components/pickers.js';
+import {
+    allocationCsv, buildSaveBody, csvFilename, downloadText, lookupSavedRun, saveRun,
+} from '../components/savedruns.js';
+
+const TIER = 2;
+
+let host = null;
+let lastKey = null;
+// The builder ALWAYS opens empty. Never pre-filled from the last run, no matter what.
+// This is the direct answer to the 25-branch incident and is reset on every run change.
+//
+// `settings` starts from the ENGINE DEFAULTS, not from the selected run, for the same
+// reason: a new run must not inherit last run's flags by accident. The selected run's
+// values are shown beside each control as a reference, never as the starting point.
+let draft = { rules: [], settings: defaultSettings(), scope: defaultScope() };
+
+//: FRESH is the default, per Kanishk. RPL and IST are separate engines with their own
+//: entry points; IST in particular takes none of the selectors below, so choosing it
+//: swaps the form rather than showing controls it would ignore.
+//: Short forms since 2026-12-02, on Kanishk's instruction. "Replenishment" and
+//: "Inter-store transfer" spelled out made the segmented control the widest thing in the
+//: top row for no gain -- RPL and IST are what he says and what the runbook writes, and
+//: the full name is one hover away on the button's own title. The space bought here is
+//: what lets the size-window picker into this block without a fourth row.
+export const ALLOCATION_TYPES = [
+    { value: 'FRESH', label: 'Fresh', short: 'run_allocation.py',
+      help: 'Fresh allocation — new options against ideal. run_allocation.py' },
+    { value: 'RPL', label: 'RPL', short: 'run_rpl.py',
+      help: 'Replenishment — top up what a store already holds. run_rpl.py' },
+    { value: 'IST', label: 'IST', short: 'run_ist.py',
+      help: 'Inter-store transfer — move stock between stores. run_ist.py' },
+];
+
+//: How the operator narrows the store set. "All" is not a filter; the rest are.
+export const STORE_MODES = [
+    { value: 'all', label: 'All stores' },
+    { value: 'cluster', label: 'By cluster', dim: 'cluster' },
+    { value: 'cluster_poc', label: 'By POC', dim: 'cluster_poc' },
+    { value: 'branch_code', label: 'By branch code', dim: 'branch_code' },
+    { value: 'store_name', label: 'By store name', dim: 'store_name' },
+    { value: 'paste', label: 'Paste a list', dim: 'branch_code' },
+];
+
+function defaultScope() {
+    return {
+        type: 'FRESH',
+        storeMode: 'all',
+        stores: [],          // values for whichever dimension storeMode names
+        fits: [],            // [] means ALL
+        warehouses: [],      // [] means ALL
+        skus: [],            // [] means every eligible sku
+        //: [] means ALL SIX approved windows, which is what every run did before
+        //: RunConfig gained included_windows/excluded_windows on 2026-12-01.
+        windows: [],
+        excludeStores: [],
+        excludeFits: [],
+        excludeSkus: [],
+    };
+}
+
+let runner = null;
+let runState = { active: false, phase: null, outcome: null };
+//: The index record and governed rules for the selected run, kept so the dispatch
+//: section and the confirm dialog can re-render without re-fetching.
+let currentRecord = null;
+let currentRules = [];
+//: The RunStore, kept so the Run output block can fetch the payload the CSV is built
+//: from without `update()` having to thread it through every poll-driven re-render.
+let currentStore = null;
+//: One "is this run already saved?" answer per run, remembered so a re-render on every
+//: 4 s poll does not re-ask. `key` is `${category}/${runId}`; a different key means the
+//: answer on hand is about a different run and must not be shown.
+let savedLookup = { key: null, saved: false, at: null, pending: false };
+//: Set by the tab, read by chrome.js for the nav dot, so both render from one source.
+export function currentRunState() { return runState; }
+
+/** The RPL-only knobs, read off the same settings draft the row writes into.
+ *
+ * `max_held` stays a STRING here: the engine accepts a number or the word "none", and
+ * coercing "none" to a number would silently become 0 -- which is not "no bar", it is
+ * "top up nothing". The Worker and the validator each parse it with that in mind.
+ */
+function rplBlock() {
+    if (engineOf() !== 'RPL') return null;
+    const held = String(draft.settings.max_held ?? '').trim();
+    // `excluded_windows` is deliberately NOT sent from here any more. The size-window
+    // picker in "What this run covers" owns the selection for both engines, and
+    // buildDispatchBody derives RPL's denylist from it -- see windowSelection().
+    return {
+        max_held: held === '' ? undefined : held,
+        facility_minimum: draft.settings.facility_minimum !== false,
+    };
+}
+
+/** The engine this run will use. The form's own field is authoritative. */
+function engineOf() {
+    return String((draft.scope && draft.scope.type) || 'FRESH').toUpperCase();
+}
+
+/** No `engines` means FRESH only -- every setting predating RPL was written for fresh. */
+function appliesToEngine(setting, engine) {
+    return (setting.engines || ['FRESH']).includes(engine);
+}
+
+function defaultSettings() {
+    const settings = {};
+    for (const setting of RUN_SETTINGS) {
+        if (setting.fallback !== null && setting.fallback !== undefined) {
+            settings[setting.key] = setting.fallback;
+        }
+    }
+    return settings;
+}
+
+function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+}
+
+export async function mount({ el: root }) {
+    host = root;
+    root.textContent = '';
+    root.classList.add('cfg-root');
+    // Dispatch LAST, because the page is a form: choose the settings, then run.
+    //
+    // It was last before too, and that was wrong -- but for a different reason. The
+    // policy panel was 697px of reference material sitting inline, which pushed the Run
+    // button to 2,351px on a 2,414px page. With policy behind a drawer the form is short
+    // enough that the end of it is the right place for the button, and the end of a form
+    // is where a submit belongs.
+    for (const id of ['zones', 'summary', 'dispatch']) {
+        const section = el('section', `cfg-section cfg-${id}`);
+        section.dataset.section = id;
+        root.appendChild(section);
+    }
+    root.querySelector('.cfg-zones').appendChild(el('p', 'cfg-loading', 'Loading run configuration...'));
+}
+
+/** Governed rules as plain objects. A run that published none yields []. */
+function readRules(frame) {
+    const rows = [];
+    if (!(frame instanceof Frame) || !frame.has('RULE_TYPE')) return rows;
+    forEachRow(frame.all(), frame.rowCount, (i) => {
+        rows.push({
+            RULE_TYPE: frame.label('RULE_TYPE', i),
+            RULE_KEY: frame.col('RULE_KEY')[i],
+            RULE_VALUE: frame.col('RULE_VALUE')[i],
+            ACTIVE_FLAG: Boolean(frame.col('ACTIVE_FLAG')[i]),
+            PRIORITY: Number(frame.col('PRIORITY')[i]),
+        });
+    });
+    return rows;
+}
+
+/** The store-side vocabularies the resolution preview can check a value against. */
+function readStoreDims(frame) {
+    if (!(frame instanceof Frame) || !frame.has('BRANCH_CODE')) return null;
+    const out = { branch_code: [], store_name: [], cluster: [], cluster_poc: [] };
+    const pick = (name, i) => (frame.has(name)
+        ? (frame.dict[name] ? frame.label(name, i) : frame.col(name)[i])
+        : undefined);
+    forEachRow(frame.all(), frame.rowCount, (i) => {
+        out.branch_code.push(frame.col('BRANCH_CODE')[i]);
+        out.store_name.push(pick('STORE_NAME', i));
+        out.cluster.push(pick('CLUSTER', i));
+        out.cluster_poc.push(pick('CLUSTER_POC', i));
+    });
+    for (const k of Object.keys(out)) {
+        out[k] = [...new Set(out[k].filter((v) => v !== undefined && v !== null && v !== ''))];
+    }
+    return out;
+}
+
+export async function update({ el: root, store, params, state }) {
+    const cat = params.cat || 'trousers';
+    const runId = params.run;
+    if (!runId) {
+        // Arriving here with no run -- a bookmark, a hash edit, a category switch --
+        // used to show an empty page, because only boot resolves `latest`. This tab
+        // always has a sensible default: the category's latest run. Resolve it rather
+        // than asking the operator to do the shell's job.
+        renderEmpty(root, 'Loading the latest run...');
+        let latest = '';
+        try { latest = await store.latestRunId(cat); } catch { latest = ''; }
+        if (latest && state) { state.patch({ run: latest }); return; }
+        renderEmpty(root, 'No published run in this category yet.');
+        return;
+    }
+
+    const key = `${cat}/${runId}`;
+    if (key !== lastKey) {
+        lastKey = key;
+        draft = { rules: [], settings: defaultSettings(), scope: defaultScope() };                       // the carry-over guard, every time
+    }
+
+    const index = await store.loadIndex();
+    const record = (index.runs || []).find((r) => r.run_id === runId && r.category === cat) || null;
+    const config = (record && record.config) || {};
+
+    let summary = null;
+    let rules = [];
+    let storeDims = null;
+    try { summary = await store.payload(cat, runId, 'summary'); } catch { summary = null; }
+    try { rules = readRules(await store.payload(cat, runId, 'rules')); } catch { rules = []; }
+    try { storeDims = readStoreDims(await store.payload(cat, runId, 'stores')); } catch { storeDims = null; }
+
+    const dimensions = dimensionsFromRun({ stores: storeDims, summary, rules });
+
+    // The comparison run is the one BEFORE this one in the same category: "what changed"
+    // only means something against the run it followed.
+    const ordered = (index.runs || [])
+        .filter((r) => r.category === cat)
+        .sort((a, b) => String(a.as_of_ts).localeCompare(String(b.as_of_ts)));
+    const position = ordered.findIndex((r) => r.run_id === runId);
+    const previous = position > 0 ? ordered[position - 1] : null;
+
+    currentRecord = record;
+    currentRules = rules;
+    currentStore = store;
+    const rerender = () => update({ el: root, store, params, state });
+
+    renderZones(root, config, rules, dimensions, rerender, state, cat, store);
+    renderSummary(root, rules, previous);
+    renderDispatch(root, rerender);
+
+    // Re-attach to a run still going after a tab switch or a reload. Without this the
+    // operator comes back to a screen that looks idle while a 17-minute job is running.
+    const remembered = recallToken();
+    if (remembered && remembered.category === cat && !runState.active && !runState.phase) {
+        ensureRunner(rerender).startPolling(remembered.category, remembered.token);
+    }
+}
+
+/* ── zone 1 + 3 ───────────────────────────────────────────────────────────── */
+
+function renderZones(root, config, rules, dimensions, rerender, state, cat, store) {
+    const section = root.querySelector('.cfg-zones');
+    section.textContent = '';
+    section.appendChild(selectorZone(dimensions, rerender, state, cat, store));
+    // The exclusion lanes are selectors too. They used to sit INSIDE selectorZone, whose
+    // early return hid them on IST; promoting them to a block of their own for the
+    // two-column layout quietly undid that, and IST showed three lanes it cannot read.
+    if (engineOf() !== 'IST') section.appendChild(exclusionBlock(dimensions, rerender));
+    section.appendChild(settingsRow(rerender, rules));
+}
+
+/**
+ * Every run setting on one row.
+ *
+ * They were a two-column definition list, each with two lines of helper text, which made
+ * five booleans fill a third of the page. They are five booleans. The explanation moves
+ * to the control's tooltip, where it is available without being in the way.
+ */
+function settingsRow(rerender, rules) {
+    const zone = el('section', 'cfg-zone cfg-zone-settings');
+
+    // The Policy button moved up here on 2026-11-27, out of the control row. It is not a
+    // setting -- it opens reference material -- and taking it off the row is what buys
+    // the horizontal space for every toggle to sit on ONE line.
+    const head = el('div', 'cfg-settings-head');
+    head.appendChild(el('h3', 'cfg-zone-title', 'Engine settings'));
+    const openPolicy = el('button', 'cfg-policy-open');
+    openPolicy.type = 'button';
+    openPolicy.appendChild(el('span', 'cfg-lock', '\u{1F512}'));
+    openPolicy.appendChild(el('span', null, ' Policy'));
+    openPolicy.addEventListener('click', () => openPolicyDrawer(rules, currentRecord));
+    head.appendChild(openPolicy);
+    zone.appendChild(head);
+
+    const row = el('div', 'cfg-settings-row');
+    const category = (currentRecord && currentRecord.category) || 'jeans';
+    // The ENGINE decides which settings exist at all. The replenishment engine reads
+    // neither the colour guardrail nor depth fallback nor the priority method, and it
+    // RAISES on the delivery filter -- so on an RPL run those are not dimmed, they are
+    // ABSENT, and three RPL-only controls take their place. Showing a control the
+    // chosen engine ignores is the failure this page exists to prevent.
+    const engine = engineOf();
+
+    // ONE ordered list, so a locked/pending entry can sit between two live controls
+    // instead of always trailing them. `before` names the key it should precede; an
+    // entry whose anchor is not on this engine falls to the end of the row.
+    const live = RUN_SETTINGS.filter((item) => appliesToEngine(item, engine));
+    const locks = LOCKED_SETTINGS.filter((item) => appliesToEngine(item, engine));
+    const anchored = new Set();
+    const ordered = [];
+    for (const item of live) {
+        for (const lock of locks) {
+            const before = Array.isArray(lock.before) ? lock.before : [lock.before];
+            if (before.includes(item.key) && !anchored.has(lock)) {
+                anchored.add(lock);
+                ordered.push(lock);
+            }
+        }
+        ordered.push(item);
+    }
+    for (const lock of locks) if (!anchored.has(lock)) ordered.push(lock);
+
+    for (const setting of ordered) {
+        if (setting.pending || setting.key === 'colour_family') {
+            row.appendChild(lockedCell(setting));
+            continue;
+        }
+        // A setting that does not apply to this category is absent, not greyed: luxe is
+        // a trousers question and an inert control on the jeans page is just noise.
+        if (setting.categories && !setting.categories.includes(category)) continue;
+        const disabled = typeof setting.disabledWhen === 'function'
+            && setting.disabledWhen(draft.settings);
+        const cell = el('div', `cfg-setting-cell${disabled ? ' cfg-disabled' : ''}`);
+        cell.title = setting.help;
+
+        if (setting.type === 'bool') {
+            const label = el('label', 'cfg-toggle');
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.checked = Boolean(draft.settings[setting.key]);
+            box.disabled = disabled;
+            box.addEventListener('change', () => {
+                draft.settings[setting.key] = box.checked;
+                rerender();
+            });
+            label.appendChild(box);
+            label.appendChild(el('span', 'cfg-toggle-label', setting.label));
+            cell.appendChild(label);
+        } else {
+            cell.appendChild(el('span', 'cfg-field-label', setting.label));
+            const input = el('input', 'cfg-input cfg-input-sm');
+            input.type = 'text';
+            input.placeholder = setting.placeholder || 'YYYY-MM-DD';
+            input.value = draft.settings[setting.key] || '';
+            input.disabled = disabled;
+            input.addEventListener('change', () => {
+                draft.settings[setting.key] = input.value.trim();
+                rerender();
+            });
+            cell.appendChild(input);
+            if (disabled) cell.appendChild(el('span', 'cfg-dim-reason', 'needs delivery filter'));
+        }
+        row.appendChild(cell);
+    }
+    if (engine === 'IST') {
+        // An empty settings box reads as "no settings are on", which is not the same as
+        // "this engine takes none".
+        row.appendChild(el('span', 'cfg-help',
+            'Inter-store transfer takes no run settings: run_ist.py reads its rules from '
+            + 'the governed policy only.'));
+    }
+    zone.appendChild(row);
+    return zone;
+}
+
+/*
+ * A setting that is STATE, not a control.
+ *
+ * LOCKED and PENDING are not the same state and must not look the same. A padlock says
+ * "settled, and not yours to change"; a pending one is something the engine cannot do
+ * YET. Reading the second as the first would have an operator believe prepacks were
+ * applied to the run -- so a pending entry carries no value text at all: the words
+ * "separate step" beside it read as a claim about what this run did.
+ */
+function lockedCell(locked) {
+    const cell = el('div', `cfg-setting-cell ${locked.pending
+        ? 'cfg-setting-pending' : 'cfg-setting-locked'}`);
+    cell.title = locked.why;
+    cell.appendChild(el('span', 'cfg-lock', locked.pending ? '\u25CB' : '\u{1F512}'));
+    cell.appendChild(el('span', 'cfg-toggle-label', locked.label));
+    const value = locked.key === 'colour_family'
+        ? String((currentRecord && currentRecord.family_policy) || 'not published')
+        : locked.value;
+    if (value) cell.appendChild(el('span', 'cfg-locked-value', value));
+    return cell;
+}
+
+/* ── what the run covers ──────────────────────────────────────────────────── */
+
+function field(label, help) {
+    const row = el('div', 'cfg-field');
+    const head = el('div', 'cfg-field-head');
+    head.appendChild(el('span', 'cfg-field-label', label));
+    if (help) head.appendChild(el('span', 'cfg-help', help));
+    row.appendChild(head);
+    return row;
+}
+
+/**
+ * Inter-store transfer: a form for an engine that takes no configuration.
+ *
+ * CHECKED AGAINST THE ENGINE, not assumed, because the answer was not the expected one:
+ *
+ *   `run_ist(master, run_id)`  -- bottomwear_ist_engine.py:253. That is the whole
+ *   signature. No RunConfig, no spec, no include/exclude, no settings. The category is
+ *   not a parameter either: build_universe drops every row whose NEW_CATEGORY is not
+ *   JEANS (line 173), so IST is jeans-only by construction.
+ *
+ * So there is no assortment to narrow and nothing to toggle. The only real run inputs
+ * are the DATA SOURCE and the RUN DATE, and this panel collects the second and states
+ * the first.
+ *
+ * WHY THERE IS NO RUN BUTTON HERE, and why adding one would be wrong rather than merely
+ * missing:
+ *
+ *  1. IST's production source is a LIVE Snowflake query (`run_ist.py` default path;
+ *     --snapshot is labelled "development only" by its own CLI). Hard rule 1 is
+ *     externalbrowser SSO with a Duo approval, which no unattended CI run can answer.
+ *     That is phase P9, the one phase of this rehaul that is not done.
+ *  2. The fallback -- replaying a frozen snapshot -- is NOT a safe substitute here. IST
+ *     emits instructions to MOVE REAL STOCK between real stores. The newest IST snapshot
+ *     in this repo is 2026-10-08. A dispatch button would quietly produce transfer
+ *     instructions from seven-week-old inventory, which is worse than no button.
+ *
+ * IST snapshots are also a DIFFERENT STORE from the v2 frozen snapshots: `load_snapshot`
+ * hashes `offline_master` alone, while a v2 manifest hashes every table, so pointing IST
+ * at a v2 snapshot fails its own integrity check. Verified, not inferred.
+ *
+ * What the panel does instead is give the operator the exact command, which is how IST
+ * is run today.
+ */
+function istPanel() {
+    const wrap = el('div', 'cfg-ist');
+
+    wrap.appendChild(el('p', 'cfg-outcome cfg-outcome-warn',
+        'Inter-store transfer takes no run configuration. The engine is run_ist(master, '
+        + 'run_id) and nothing else: no fits, no stores, no warehouses, no engine '
+        + 'settings. It is jeans only -- the universe drops every non-JEANS row -- so the '
+        + 'category above does not apply either. The selectors are hidden rather than '
+        + 'shown and ignored.'));
+
+    const dateField = field('Run date', 'labels the run and names the workbook');
+    const input = el('input', 'cfg-input cfg-input-sm');
+    input.type = 'text';
+    input.placeholder = 'YYYY-MM-DD';
+    input.value = draft.scope.istRunDate || today();
+    input.addEventListener('change', () => {
+        draft.scope.istRunDate = input.value.trim();
+        renderCommand();
+    });
+    dateField.appendChild(input);
+    wrap.appendChild(dateField);
+
+    const cmdField = field('Run it from the engine folder', 'this is how IST is run today');
+    const pre = el('pre', 'cfg-code');
+    const copy = el('button', 'cfg-run cfg-copy', 'Copy');
+    copy.type = 'button';
+    function renderCommand() {
+        const date = (draft.scope.istRunDate || today()).trim() || today();
+        pre.textContent = `python run_ist.py --run-date ${date}`;
+    }
+    copy.addEventListener('click', async () => {
+        try {
+            await navigator.clipboard.writeText(pre.textContent);
+            copy.textContent = 'Copied';
+            setTimeout(() => { copy.textContent = 'Copy'; }, 1500);
+        } catch (e) {
+            // Clipboard is permissioned and can simply refuse. Say so rather than
+            // leaving a button that looks like it worked.
+            copy.textContent = 'Select and copy';
+        }
+    });
+    renderCommand();
+    cmdField.appendChild(pre);
+    cmdField.appendChild(copy);
+    cmdField.appendChild(el('p', 'cfg-help',
+        'Queries Snowflake live, one attempt, and answers a Duo push -- which is exactly '
+        + 'why it cannot be dispatched from here. Add --freeze-snapshot DIR to keep the '
+        + 'source for offline iteration.'));
+    wrap.appendChild(cmdField);
+
+    wrap.appendChild(el('p', 'cfg-help',
+        'Replaying a snapshot (--snapshot DIR) is development only: IST moves real stock '
+        + 'between real stores, and the newest IST snapshot here is 2026-10-08.'));
+    return wrap;
+}
+
+function today() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * "This is what will actually run" — the answer to: I picked four fits and excluded one
+ * of them, so which applies?
+ *
+ * The engine resolves it `include` then `exclude`, so exclude wins. Saying that in prose
+ * would be another grey sentence to read and believe; the resolved list is the answer.
+ */
+function netLine(include, exclude, vocabulary, noun) {
+    const { net, overlap, narrowed } = resolveNet(include, exclude, vocabulary);
+    const line = el('p', 'cfg-net');
+
+    if (overlap.length) {
+        // Almost always a mistake, so it is stated as a consequence, not a note.
+        line.classList.add('cfg-net-clash');
+        line.appendChild(el('span', 'cfg-net-count', `${net.length} ${noun} will run`));
+        line.appendChild(el('span', null,
+            ` — ${overlap.join(', ')} ${overlap.length === 1 ? 'is' : 'are'} in both lists, `
+            + 'and exclude wins'));
+        return line;
+    }
+    if (!narrowed && !exclude.length) {
+        line.appendChild(el('span', 'cfg-net-count', `all ${vocabulary.length} ${noun}`));
+        return line;
+    }
+    line.appendChild(el('span', 'cfg-net-count', `${net.length} ${noun} will run`));
+    if (net.length && net.length <= 8) {
+        line.appendChild(el('span', 'cfg-net-list', ` · ${net.join(', ')}`));
+    }
+    return line;
+}
+
+
+/**
+ * What the window selection will actually do, in the chosen engine's own terms.
+ *
+ * The two engines take opposite vocabularies for one idea -- FRESH an allowlist,
+ * RPL a denylist -- and `windowSelection()` converts between them. That conversion is
+ * invisible, so this line states the result rather than leaving the operator to trust it.
+ */
+function windowNote(selected, engine) {
+    const { include, exclude } = windowSelection(selected, engine);
+    const line = el('p', 'cfg-net');
+    if (!include.length) {
+        line.appendChild(el('span', 'cfg-net-count', `all ${SIZE_WINDOW_KEYS.length} windows`));
+        line.appendChild(el('span', 'cfg-net-list', ' · nothing narrowed'));
+        return line;
+    }
+    line.appendChild(el('span', 'cfg-net-count', `${include.length} window${include.length === 1 ? '' : 's'} will run`));
+    line.appendChild(el('span', 'cfg-net-list',
+        engine === 'RPL' ? ` · skipping ${exclude.join(', ')}`
+            : ` · ${include.join(', ')}`));
+    return line;
+}
+
+function selectorZone(dimensions, rerender, state, cat, store) {
+    const zone = el('section', 'cfg-zone cfg-zone-scope');
+    zone.appendChild(el('h3', 'cfg-zone-title', 'What this run covers'));
+
+    // --- category + type, one row ------------------------------------------
+    // The category lives HERE now, not only on the chrome toggle. This is one page for
+    // both categories: the run you are configuring has a category, and that is a field
+    // of the run, not a view you switched to. It writes the same state the chrome reads,
+    // so the two can never disagree.
+    const topRow = el('div', 'cfg-row cfg-row-2');
+
+    const istOnly = draft.scope.type === 'IST';
+    const catField = field('Category', istOnly
+        ? 'IST is jeans only -- the engine drops every non-JEANS row'
+        : 'which book this run allocates');
+    if (istOnly) {
+        // Offering a trousers choice the engine discards is the same failure as showing
+        // a setting it ignores: the page would be stating something untrue about the run.
+        const locked = el('div', 'cfg-setting-cell cfg-setting-locked');
+        locked.appendChild(el('span', 'cfg-lock', '\u{1F512}'));
+        locked.appendChild(el('span', 'cfg-locked-value', 'Jeans'));
+        catField.appendChild(locked);
+    } else catField.appendChild(segmented({
+        name: 'Category',
+        options: [{ value: 'jeans', label: 'Jeans' }, { value: 'trousers', label: 'Trousers' }],
+        value: cat,
+        onChange: async (value) => {
+            if (value === cat) return;
+            // Clearing the run and stopping there leaves the page on "Select a run",
+            // because only boot resolves `latest`. Switching category here is a field
+            // edit, not a navigation, so it resolves the new category's latest itself
+            // and lands on a usable page.
+            let run = '';
+            try { run = await store.latestRunId(value); } catch { run = ''; }
+            state.patch({ cat: value, run, vs: '', delta: '' });
+        },
+    }));
+    topRow.appendChild(catField);
+
+    // The chosen engine's entry point moves ONTO the label line, where the word "which
+    // engine runs" used to sit saying less. A paragraph under the control cost a line of
+    // its own to repeat what the button's tooltip already says in full.
+    const chosenType = ALLOCATION_TYPES.find((t) => t.value === draft.scope.type);
+    const typeField = field('Allocation type', chosenType ? chosenType.short : 'which engine runs');
+    typeField.appendChild(segmented({
+        name: 'Allocation type',
+        options: ALLOCATION_TYPES,
+        value: draft.scope.type,
+        onChange: (value) => { draft.scope.type = value; rerender(); },
+    }));
+    topRow.appendChild(typeField);
+    zone.appendChild(topRow);
+
+    if (draft.scope.type === 'IST') {
+        zone.appendChild(istPanel());
+        return zone;
+    }
+
+    // --- stores -------------------------------------------------------------
+    const storeField = field('Stores', '');
+    storeField.appendChild(segmented({
+        name: 'Store selection',
+        options: STORE_MODES,
+        value: draft.scope.storeMode,
+        onChange: (value) => {
+            // Switching HOW you pick clears WHAT was picked: those values belong to the
+            // previous dimension and mean nothing against the new one.
+            draft.scope.storeMode = value;
+            draft.scope.stores = [];
+            rerender();
+        },
+    }));
+    const mode = STORE_MODES.find((m) => m.value === draft.scope.storeMode);
+    if (mode && mode.value === 'paste') {
+        storeField.appendChild(pasteList({
+            values: draft.scope.stores,
+            vocabulary: dimensions.branch_code || null,
+            label: 'branch codes',
+            placeholder: 'paste branch codes, one per line or comma separated',
+            onChange: (values) => { draft.scope.stores = values; rerender(); },
+        }));
+    } else if (mode && mode.dim) {
+        storeField.appendChild(searchMultiSelect({
+            vocabulary: dimensions[mode.dim] || [],
+            selected: draft.scope.stores,
+            emptyLabel: 'All stores',
+            placeholder: `search ${mode.label.replace(/^By /, '')}`,
+            onChange: (values) => { draft.scope.stores = values; rerender(); },
+        }));
+    }
+    zone.appendChild(storeField);
+
+    // --- fits + warehouses + size windows, three across ---------------------
+    // Three short pickers of the same kind: pick from a short governed vocabulary,
+    // empty means all. They read together and they fit together.
+    const pairRow = el('div', 'cfg-row cfg-row-3');
+
+    const fitField = field('Fits', '');
+    fitField.appendChild(searchMultiSelect({
+        vocabulary: dimensions.fit || [],
+        selected: draft.scope.fits,
+        emptyLabel: 'All fits',
+        placeholder: 'search fits',
+        conflicts: draft.scope.excludeFits,
+        onChange: (values) => { draft.scope.fits = values; rerender(); },
+    }));
+    fitField.appendChild(netLine(draft.scope.fits, draft.scope.excludeFits, dimensions.fit || [], 'fits'));
+    pairRow.appendChild(fitField);
+
+    const whField = field('Warehouses', '');
+    const whVocab = dimensions.facility || dimensions.warehouse || [];
+    whField.appendChild(searchMultiSelect({
+        vocabulary: whVocab,
+        selected: draft.scope.warehouses,
+        emptyLabel: 'All warehouses',
+        placeholder: 'search warehouses',
+        onChange: (values) => { draft.scope.warehouses = values; rerender(); },
+    }));
+    whField.appendChild(netLine(draft.scope.warehouses, [], whVocab, 'warehouses'));
+    pairRow.appendChild(whField);
+
+    // --- size windows -------------------------------------------------------
+    // Third in this row, beside warehouses, because it is the same KIND of question --
+    // "which of a short, fixed, governed vocabulary does this run use?" -- and it is
+    // picked the same way. Kanishk asked for it here rather than among the engine
+    // settings, and that is right: a window is part of what the run COVERS, not a flag
+    // that changes how it behaves.
+    //
+    // Six values, so searchMultiSelect renders no search box: seven chips on one line.
+    const winField = field('Size windows', 'tried in this order');
+    winField.appendChild(searchMultiSelect({
+        vocabulary: SIZE_WINDOW_KEYS,
+        selected: draft.scope.windows,
+        emptyLabel: 'All 6',
+        placeholder: 'search windows',
+        onChange: (values) => { draft.scope.windows = values; rerender(); },
+    }));
+    winField.appendChild(windowNote(draft.scope.windows, engineOf()));
+    pairRow.appendChild(winField);
+    zone.appendChild(pairRow);
+
+    // --- skus ---------------------------------------------------------------
+    // Full width and SHORT. It was a third of the second row with a three-row paste box
+    // sized for a list nobody has pasted yet; the window picker needed that slot, and a
+    // paste box is the one control that loses nothing by being wide and shallow.
+    const skuField = field('SKUs', 'all eligible SKUs unless you paste a list');
+    skuField.classList.add('cfg-field-wide', 'cfg-field-flat');
+    skuField.appendChild(pasteList({
+        values: draft.scope.skus,
+        vocabulary: null,
+        label: 'sku groups',
+        placeholder: 'paste SKU groups to allocate ONLY these',
+        onChange: (values) => { draft.scope.skus = values; rerender(); },
+    }));
+    zone.appendChild(skuField);
+
+    return zone;
+}
+
+/** Exclusions, three across, beside the selectors they mirror. */
+function exclusionBlock(dimensions, rerender) {
+    const wrap = el('section', 'cfg-zone cfg-zone-exclude cfg-exclusions');
+    const head = el('div', 'cfg-field-head');
+    head.appendChild(el('h4', 'cfg-sub', 'Leave out of this run'));
+    head.appendChild(el('span', 'cfg-help', 'this run only — never saved as policy'));
+    wrap.appendChild(head);
+
+    const row = el('div', 'cfg-row cfg-row-exclude');
+
+    const storeEx = field('Stores', '');
+    storeEx.appendChild(pasteList({
+        values: draft.scope.excludeStores,
+        vocabulary: dimensions.branch_code || null,
+        label: 'excluded branch codes',
+        placeholder: 'paste branch codes',
+        onChange: (values) => { draft.scope.excludeStores = values; rerender(); },
+    }));
+    row.appendChild(storeEx);
+
+
+    // The list Kanishk currently uploads by hand before a run.
+    const skuEx = field('SKUs', 'your exclusion list');
+    skuEx.appendChild(pasteList({
+        values: draft.scope.excludeSkus,
+        vocabulary: null,
+        label: 'excluded sku groups',
+        placeholder: 'paste the SKU exclusion list',
+        onChange: (values) => { draft.scope.excludeSkus = values; rerender(); },
+    }));
+    row.appendChild(skuEx);
+
+    const fitEx = field('Fits', '');
+    fitEx.appendChild(searchMultiSelect({
+        vocabulary: dimensions.fit || [],
+        selected: draft.scope.excludeFits,
+        emptyLabel: 'None',
+        placeholder: 'search fits',
+        conflicts: draft.scope.fits,
+        onChange: (values) => { draft.scope.excludeFits = values; rerender(); },
+    }));
+    row.appendChild(fitEx);
+
+    wrap.appendChild(row);
+    return wrap;
+}
+
+/* The narrowing builder was removed on 2026-11-26. It was a generic
+   side / dimension / value row that predated the selectors above and did the same job
+   worse: three dropdowns and a text box to express what "Stores: by cluster" now
+   expresses directly. Keeping both meant two ways to set the same thing, which is how
+   an operator sets one and forgets the other. `draft.rules` went with it. */
+
+function lockedZoneBody(rules) {
+    const zone = el('div', 'cfg-policy-body');
+
+    for (const group of policyGroups(rules)) {
+        zone.appendChild(el('h4', 'cfg-sub', group.title));
+        zone.appendChild(el('p', 'cfg-zone-note', group.note));
+        const table = el('table', 'cfg-table');
+        for (const row of group.rows) {
+            const tr = el('tr', row.muted ? 'cfg-row-muted' : null);
+            tr.appendChild(el('td', 'cfg-key', row.key));
+            tr.appendChild(el('td', 'cfg-val-cell', row.value));
+            table.appendChild(tr);
+        }
+        zone.appendChild(table);
+    }
+
+    const ladder = depthLadder(rules);
+    if (ladder.length) {
+        zone.appendChild(el('h4', 'cfg-sub', 'Depth ladder'));
+        zone.appendChild(el('p', 'cfg-zone-note', 'One step only. Never chained.'));
+        zone.appendChild(el('p', 'cfg-ladder', ladder.join('  →  ')));
+    }
+    return zone;
+}
+
+/* ── the policy drawer ────────────────────────────────────────────────────── */
+
+function openPolicyDrawer(rules, record) {
+    const existing = document.querySelector('.cfg-drawer');
+    if (existing) existing.remove();
+
+    const scrim = el('div', 'cfg-drawer');
+    const panel = el('aside', 'cfg-drawer-panel');
+
+    const head = el('div', 'cfg-drawer-head');
+    const title = el('h3', 'cfg-zone-title');
+    title.appendChild(el('span', 'cfg-lock', '\u{1F512}'));
+    title.appendChild(el('span', null, ' Policy and constants'));
+    head.appendChild(title);
+    const close = el('button', 'cfg-drawer-close', '\u00d7');
+    close.type = 'button';
+    close.title = 'close';
+    close.addEventListener('click', () => scrim.remove());
+    head.appendChild(close);
+    panel.appendChild(head);
+
+    panel.appendChild(el('p', 'cfg-zone-note',
+        'Policy, not a run setting. Changing these makes past runs irreproducible from '
+        + 'their metadata.'));
+
+    // Colour family moved here from the settings row. It is a three-state ladder set per
+    // category, so it belongs with the other things you can read but not choose.
+    const family = el('div', 'cfg-policy-first');
+    family.appendChild(el('h4', 'cfg-sub', 'Colour family rule'));
+    family.appendChild(el('p', 'cfg-locked-value',
+        String((record && record.family_policy) || 'not published')));
+    family.appendChild(el('p', 'cfg-help',
+        'OFF, AUDIT or PREFER, per category. Locked by the trousers V2 decisions of '
+        + '2026-09-28.'));
+    panel.appendChild(family);
+
+    if (!rules.length) {
+        panel.appendChild(el('p', 'cfg-empty', 'This run published no governed rules.'));
+    } else {
+        panel.appendChild(lockedZoneBody(rules));
+    }
+
+    scrim.appendChild(panel);
+    scrim.addEventListener('click', (event) => { if (event.target === scrim) scrim.remove(); });
+    document.addEventListener('keydown', function onEsc(event) {
+        if (event.key === 'Escape') { scrim.remove(); document.removeEventListener('keydown', onEsc); }
+    });
+    document.body.appendChild(scrim);
+    close.focus();
+}
+
+/* ── what this run will actually do ───────────────────────────────────────── */
+
+/**
+ * Replaces two sections Kanishk could not read: "Exclusions, by how long they last" and
+ * "Pre-flight — what changed".
+ *
+ * The first was abstract: three lanes labelled by LIFETIME, which is the right idea and
+ * the wrong words. An operator does not think "run-scoped versus engine constant"; they
+ * think "what am I leaving out, and did I do that or is it always like this?"
+ *
+ * The second compared THE SELECTED RUN to the run before it — two things that already
+ * happened. On a page for configuring a NEW run, that is a history lesson. It now
+ * compares what YOU have set up against the last run, which is the question actually
+ * worth asking before you press Run.
+ */
+function renderSummary(root, rules, previous) {
+    const section = root.querySelector('.cfg-summary');
+    section.textContent = '';
+    section.appendChild(el('h3', 'cfg-zone-title', 'Before you run'));
+
+    const row = el('div', 'cfg-row cfg-row-2');
+    row.appendChild(leavingOutPanel(rules));
+    row.appendChild(changesPanel(previous));
+    section.appendChild(row);
+}
+
+/** Plain language: what is left out, and who decided. */
+function leavingOutPanel(rules) {
+    const panel = el('div', 'cfg-panel');
+    panel.appendChild(el('h4', 'cfg-sub', 'What this run leaves out'));
+
+    // IST has no scopes to leave anything out OF. Listing branch-code and fit lanes here
+    // would describe narrowing that the engine never applies -- the lanes are real for
+    // the other two engines and meaningless for this one.
+    if (engineOf() === 'IST') {
+        panel.appendChild(el('p', 'cfg-empty',
+            'Nothing. IST takes no selectors, so there is no narrowing to report. Its '
+            + 'universe is fixed: jeans, in cities with more than one store.'));
+        return panel;
+    }
+
+    const lanes = exclusionLanes(syntheticConfig(), rules);
+    const list = el('ul', 'cfg-leaveout');
+
+    const yours = lanes.find((l) => l.id === 'run_scoped');
+    const yourItems = (yours && yours.items) || [];
+    const yourRow = el('li', 'cfg-leaveout-row cfg-leaveout-yours');
+    if (yourItems.length) {
+        yourRow.appendChild(el('span', 'cfg-leaveout-what',
+            yourItems.map((i) => `${i.count} ${i.dim.replace(/_/g, ' ')}${i.count === 1 ? '' : 's'}`
+                + `${i.side === 'include' ? ' kept' : ' dropped'}`).join(', ')));
+        yourRow.appendChild(el('span', 'cfg-leaveout-who',
+            'you chose this, for this run only'));
+    } else {
+        yourRow.appendChild(el('span', 'cfg-leaveout-what', 'Nothing — the whole book'));
+        yourRow.appendChild(el('span', 'cfg-leaveout-who', 'you have not narrowed anything'));
+    }
+    list.appendChild(yourRow);
+
+    for (const lane of lanes) {
+        if (lane.id === 'run_scoped' || !lane.items.length) continue;
+        const item = lane.items[0];
+        const li = el('li', 'cfg-leaveout-row');
+        li.appendChild(el('span', 'cfg-leaveout-what',
+            `${item.count} ${item.dim.replace(/_/g, ' ')}${item.count === 1 ? '' : 's'} always out`));
+        li.appendChild(el('span', 'cfg-leaveout-who', lane.id === 'hardcoded'
+            ? 'closed or A+B stores — built into the engine'
+            : 'on business hold — policy, not this run'));
+        if (item.values) li.title = item.values.join(', ');
+        list.appendChild(li);
+    }
+    panel.appendChild(list);
+    return panel;
+}
+
+/** What YOUR setup changes against the run that last happened. */
+function changesPanel(previous) {
+    const panel = el('div', 'cfg-panel');
+    panel.appendChild(el('h4', 'cfg-sub', 'Different from the last run'));
+
+    if (!previous) {
+        panel.appendChild(el('p', 'cfg-empty', 'No earlier run in this category to compare with.'));
+        return panel;
+    }
+    const when = String(previous.as_of_ts || '').slice(0, 16).replace('T', ' ');
+
+    // The draft, in the same shape a stored config has, so one comparison serves both.
+    const body = buildDispatchBody({
+        category: (currentRecord && currentRecord.category) || 'jeans',
+        snapshotHash: '',
+        settings: draft.settings,
+        scope: draft.scope,
+        allocationType: engineOf(),
+        rpl: rplBlock(),
+    });
+    // `category` is a top-level dispatch input, not a config key, so it has to be put
+    // back for the comparison -- otherwise it reads as "changed to nothing".
+    const mine = { ...body.config, category: String(body.category || '').toUpperCase() };
+
+    // A key the DRAFT has no opinion on is not a difference. priority_method and
+    // exclude_sale_stock are no longer offered as controls, so the run will use the
+    // engine's own value -- reporting them as "FIT_NEED -> nothing" says the opposite of
+    // what will happen. Filters are exempt: 0 picked genuinely means all.
+    const rows = configDiff(mine, previous.config || {})
+        .filter((row) => row.isFilter || (row.to !== null && row.to !== undefined));
+    if (!rows.length) {
+        panel.appendChild(el('p', 'cfg-identical', `Identical to the run of ${when}.`));
+        return panel;
+    }
+
+    panel.appendChild(el('p', 'cfg-help', `against ${when}`));
+    const table = el('table', 'cfg-table cfg-diff');
+    for (const row of rows) {
+        const tr = el('tr');
+        tr.appendChild(el('td', 'cfg-key', row.key.replace(/_/g, ' ').replace('.', ' · ')));
+        tr.appendChild(el('td', 'cfg-val-cell', fmtDiff(row.from, row.isFilter)));
+        tr.appendChild(el('td', 'cfg-val-cell cfg-to', fmtDiff(row.to, row.isFilter)));
+        table.appendChild(tr);
+    }
+    panel.appendChild(table);
+    return panel;
+}
+
+function fmtDiff(value, isFilter) {
+    if (isFilter) return value === 0 ? 'all' : `${fmtInt(value)} picked`;
+    if (value === null || value === undefined || value === '') return MISSING;
+    if (typeof value === 'boolean') return value ? 'on' : 'off';
+    return String(value);
+}
+
+/* ── dispatch ─────────────────────────────────────────────────────────────── */
+
+function ensureRunner(rerender) {
+    if (runner) return runner;
+    runner = new Runner({
+        onUpdate: (state) => {
+            runState = state;
+            // Re-render only the two things a poll can change, not the whole tab: a
+            // full re-render every 4 s would blow away a half-typed value in the builder.
+            if (host) {
+                renderDispatch(host, rerender);
+                // The nav dot lives in the chrome, which owns its own repaint.
+                document.dispatchEvent(new CustomEvent('v2:runstate', { detail: state }));
+            }
+        },
+    });
+    return runner;
+}
+
+function renderDispatch(root, rerender) {
+    const section = root.querySelector('.cfg-dispatch');
+    if (!section) return;
+    section.textContent = '';
+    section.appendChild(el('h3', 'cfg-zone-title', 'Validate and run'));
+
+    const record = currentRecord;
+    const snapshotHash = record && record.snapshot_hash;
+    const category = (record && record.category) || 'jeans';
+
+    const row = el('div', 'cfg-dispatch-row');
+    const runButton = el('button', 'cfg-run cfg-run-primary', 'Run allocation');
+    runButton.type = 'button';
+    // A run needs a snapshot to run against, and SNAPSHOT mode is all P8 ships. Without
+    // one there is nothing to dispatch, so the button says that rather than 400ing.
+    // IST is not "not wired yet", it is deliberately not dispatchable. Its production
+    // source is a live Snowflake query needing an interactive Duo approval (P9), and the
+    // snapshot fallback is development-only -- IST moves real stock, so a button here
+    // would produce transfer instructions from a seven-week-old snapshot. See istPanel().
+    const engine = engineOf();
+    const istNotWired = engine === 'IST';
+    const blocked = runState.active || !snapshotHash || istNotWired;
+    runButton.textContent = { RPL: 'Run replenishment', IST: 'Run IST' }[engine]
+        || 'Run allocation';
+    runButton.disabled = blocked;
+    if (!istNotWired) {
+        runButton.addEventListener('click', () => openConfirm(root, category, snapshotHash, rerender));
+    }
+    row.appendChild(runButton);
+    if (istNotWired) {
+        row.appendChild(el('span', 'cfg-dim-reason',
+            'IST runs live against Snowflake and needs a Duo approval, which CI cannot '
+            + 'answer. The command is above.'));
+    }
+
+    if (runState.active) {
+        const stop = el('button', 'cfg-run', 'Stop watching');
+        stop.type = 'button';
+        // Stops the POLLING, not the run. Said plainly on the button's title, because
+        // "stop" next to a running job reads as "cancel" otherwise.
+        stop.title = 'Stops following the run. The allocation keeps going.';
+        stop.addEventListener('click', () => {
+            runner.stop();
+            runState = { ...runState, active: false };
+            renderDispatch(root, rerender);
+        });
+        row.appendChild(stop);
+    }
+    section.appendChild(row);
+
+    if (!snapshotHash) {
+        section.appendChild(el('p', 'cfg-blocked',
+            'This run published no snapshot hash, so there is nothing to re-run against. '
+            + 'Pick a run that was executed from a frozen snapshot.'));
+    }
+
+    renderOutcome(section, runState.outcome);
+    if (runState.phase || runState.active) renderProgress(section, runState);
+    renderOutputs(section, runState,
+        { record: currentRecord, store: currentStore, rerender });
+}
+
+/**
+ * Where the run's files are, once there are any.
+ *
+ * Deliberately NOT an unconditional download button: the operational exports are
+ * withheld entirely when a hard gate fails (plan E5; hard rule 4 blocks those files and
+ * `write_legacy_outputs` never runs). A link offered regardless would be a broken
+ * promise on exactly the runs an operator most wants to inspect, so the panel says which
+ * case it is instead.
+ */
+function renderOutputs(section, state, ctx = null) {
+    // Two cases, and they must not read the same.
+    //
+    //  1. A run just finished HERE: `state.runId` is set, and this is its output.
+    //  2. Nothing has been dispatched in this view, so the only output there is to save
+    //     is the LAST PUBLISHED run. Offering it is what makes the Save button reachable
+    //     without firing a 17-minute job first -- but this tab hides the run picker on
+    //     purpose, so the block says plainly which run it means and that it is not the
+    //     one the form above is about to fire. Without that line it would reintroduce
+    //     exactly the confusion hiding the picker was meant to remove.
+    const justRan = Boolean(state.runId);
+    const record = ctx && ctx.record;
+    const runId = justRan ? state.runId : (record && record.run_id);
+    if (!runId) return;
+    const cat = justRan ? (state.category || 'jeans') : (record && record.category) || 'jeans';
+    const runStatus = justRan ? state.runStatus : (record && record.run_status);
+
+    const wrap = el('div', 'cfg-outputs');
+    wrap.appendChild(el('h4', 'cfg-sub', justRan ? 'Run output' : 'Last published run'));
+    if (!justRan) {
+        wrap.appendChild(el('p', 'cfg-help',
+            `${runId} — the most recent published run in this category. It is NOT the `
+            + 'run the form above will fire; it is here so its output can be saved and '
+            + 'downloaded.'));
+    }
+
+    const blocked = runStatus && runStatus !== 'PASS';
+
+    const open = document.createElement('a');
+    open.className = 'cfg-output-link';
+    open.href = '#/run?cat=' + encodeURIComponent(cat) + '&run=' + encodeURIComponent(runId);
+    open.textContent = 'Open this run on Allocation Run';
+    wrap.appendChild(open);
+
+    if (blocked) {
+        wrap.appendChild(el('p', 'cfg-outcome cfg-outcome-warn',
+            'Operational files were withheld: this run finished as ' + runStatus
+            + '. The evidence is published and readable; the dispatch files are not '
+            + 'written when a hard gate fails.'));
+    } else {
+        const dispatch = document.createElement('a');
+        dispatch.className = 'cfg-output-link';
+        dispatch.href = '#/dispatch?cat=' + encodeURIComponent(cat) + '&run=' + encodeURIComponent(runId);
+        dispatch.textContent = 'Warehouse Dispatch - pick lists and exports';
+        wrap.appendChild(dispatch);
+        wrap.appendChild(el('p', 'cfg-zone-note',
+            'Both tabs carry their own Export. The published payloads are what the '
+            + 'dashboard reads; the engine output directory stays on the runner.'));
+    }
+
+    wrap.appendChild(saveOutputRow(cat, runId, blocked, ctx));
+    section.appendChild(wrap);
+}
+
+/**
+ * Save this run's output. (Kanishk, 2026-12-02.)
+ *
+ * Two buttons, because they do genuinely different things and flattening them into one
+ * "Save" would mislead about both:
+ *
+ *   Save output    registers the run in R2 as a saved order, with a stage. This is what
+ *                  the later phase tracks movements against. It copies no rows.
+ *   Download CSV   builds the allocated lines from the payload already in the browser
+ *                  and hands over a file. Nothing is tracked.
+ *
+ * A gate-blocked run can still be SAVED and still be DOWNLOADED, and that is deliberate:
+ * hard rule 4 withholds the OPERATIONAL files the engine writes, not the evidence the
+ * dashboard publishes. The row says which it is so nobody reads a saved blocked run as a
+ * dispatchable one.
+ */
+function saveOutputRow(cat, runId, blocked, ctx) {
+    const box = el('div', 'cfg-save');
+    const row = el('div', 'cfg-save-row');
+    const status = el('p', 'cfg-save-status');
+
+    const saveBtn = el('button', 'cfg-run cfg-run-primary', 'Save output');
+    saveBtn.type = 'button';
+    saveBtn.title = 'Register this run as a saved order, so its movements can be tracked later.';
+
+    const csvBtn = el('button', 'cfg-run', 'Download CSV');
+    csvBtn.type = 'button';
+    csvBtn.title = 'The allocated lines, store x SKU x size, from this run’s published payload.';
+
+    const say = (text, tone) => {
+        status.textContent = text;
+        status.className = `cfg-save-status${tone ? ` cfg-outcome-${tone}` : ''}`;
+    };
+
+    // Already-saved is answered before the operator clicks, not after: a button that
+    // only tells you it was pressed before is a button that wasted the press.
+    if (savedLookup.key === `${cat}/${runId}`) {
+        if (savedLookup.saved) {
+            saveBtn.disabled = true;
+            saveBtn.textContent = 'Saved';
+            say(`Saved on ${String(savedLookup.at || '').slice(0, 16).replace('T', ' ')}.`, 'ok');
+        }
+    } else if (ctx && ctx.rerender) {
+        // One lookup per run, remembered on the module, so re-rendering on every poll
+        // does not re-ask four times a minute.
+        savedLookup = { key: `${cat}/${runId}`, saved: false, at: null, pending: true };
+        lookupSavedRun(cat, runId).then((result) => {
+            if (!result || savedLookup.key !== `${cat}/${runId}`) return;
+            savedLookup = { key: `${cat}/${runId}`, saved: result.saved,
+                            at: result.record && result.record.saved_at, pending: false };
+            if (result.saved) ctx.rerender();
+        });
+    }
+
+    saveBtn.addEventListener('click', async () => {
+        saveBtn.disabled = true;
+        say('Saving…');
+        const outcome = await saveRun(buildSaveBody({
+            category: cat, runId, record: ctx && ctx.record,
+        }));
+        if (outcome.kind === 'saved' || outcome.kind === 'already') {
+            savedLookup = { key: `${cat}/${runId}`, saved: true,
+                            at: outcome.record && outcome.record.saved_at, pending: false };
+            saveBtn.textContent = 'Saved';
+            say(outcome.message, 'ok');
+        } else {
+            saveBtn.disabled = false;
+            say(outcome.message + (outcome.reasons ? ` ${outcome.reasons.join('; ')}` : ''), 'warn');
+        }
+    });
+
+    csvBtn.addEventListener('click', async () => {
+        csvBtn.disabled = true;
+        say('Building the file…');
+        try {
+            const options = await ctx.store.payload(cat, runId, 'options');
+            let stores = null;
+            try { stores = await ctx.store.payload(cat, runId, 'stores'); } catch { stores = null; }
+            const csv = allocationCsv(options, stores);
+            downloadText(csvFilename(cat, runId), csv);
+            say(`${options.rowCount} allocated line${options.rowCount === 1 ? '' : 's'} downloaded.`, 'ok');
+        } catch (err) {
+            // Said, not swallowed. The options payload is tier 3 and a run that did not
+            // publish it has no lines to give -- which is a fact about the run, not a
+            // failure of the button.
+            say(`No CSV: this run’s allocation payload could not be read (${err.message}).`, 'warn');
+        }
+        csvBtn.disabled = false;
+    });
+
+    row.append(saveBtn, csvBtn);
+    box.appendChild(row);
+    box.appendChild(status);
+    if (blocked) {
+        box.appendChild(el('p', 'cfg-help',
+            'This run failed a hard gate. Saving and downloading its evidence is allowed; '
+            + 'it is still not a run to dispatch from.'));
+    }
+    return box;
+}
+
+
+function renderOutcome(section, outcome) {
+    if (!outcome) return;
+    // Five outcomes, five readings. Flattening them into "something went wrong" is how
+    // an operator re-clicks Run on a 409 -- the exact thing the Worker guard prevents.
+    const tone = { accepted: 'ok', in_flight: 'warn', invalid: 'warn',
+                   retry: 'warn', unavailable: 'warn', failed: 'bad' }[outcome.kind] || 'warn';
+    const box = el('p', `cfg-outcome cfg-outcome-${tone}`);
+    box.appendChild(el('span', null, outcome.message));
+    if (outcome.htmlUrl) {
+        const link = document.createElement('a');
+        link.href = outcome.htmlUrl;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.className = 'cfg-link';
+        link.textContent = outcome.title || 'open the running job';
+        box.appendChild(link);
+    }
+    section.appendChild(box);
+    if (outcome.reasons && outcome.reasons.length) {
+        const list = el('ul', 'cfg-reasons');
+        for (const reason of outcome.reasons) list.appendChild(el('li', null, reason));
+        section.appendChild(list);
+    }
+}
+
+function renderProgress(section, state) {
+    const wrap = el('div', 'cfg-progress');
+    const ladder = el('ol', 'cfg-ladder-phases');
+    const at = phaseIndex(state.phase);
+    PHASES.forEach((phase, index) => {
+        // Past / present / future, so a failure shows WHICH step it stopped on. "failed"
+        // alone is not actionable; "failed during gates" is.
+        const done = at > index || (state.phase === 'done' && at === -1);
+        const current = at === index;
+        const item = el('li', `cfg-phase${done ? ' is-done' : ''}${current ? ' is-current' : ''}`);
+        item.appendChild(el('span', 'cfg-phase-dot', done ? '\u25cf' : current ? '\u25d0' : '\u25cb'));
+        item.appendChild(el('span', null, phase.replace(/_/g, ' ')));
+        ladder.appendChild(item);
+    });
+    wrap.appendChild(ladder);
+
+    const line = el('p', 'cfg-progress-line');
+    if (state.phase === 'rejected') {
+        line.classList.add('cfg-outcome-warn');
+        line.textContent = 'Rejected before the engine ran - nothing was allocated.';
+    } else if (state.phase === 'failed') {
+        line.classList.add('cfg-outcome-bad');
+        line.textContent = state.detail || 'The run failed.';
+    } else if (state.phase === 'done') {
+        const blockedRun = state.runStatus && state.runStatus !== 'PASS';
+        line.classList.add(blockedRun ? 'cfg-outcome-warn' : 'cfg-outcome-ok');
+        line.textContent = blockedRun
+            // E5 on screen: the evidence is published, the operational files are not.
+            ? `Finished as ${state.runStatus}. Published as evidence; it will not become latest.`
+            : `Finished. ${state.runId || ''}`.trim();
+    } else {
+        line.textContent = state.detail || 'Following the run...';
+    }
+    wrap.appendChild(line);
+
+    if (state.reasons && state.reasons.length) {
+        const list = el('ul', 'cfg-reasons');
+        for (const reason of state.reasons) list.appendChild(el('li', null, reason));
+        wrap.appendChild(list);
+    }
+    if (state.logUrl) {
+        const link = document.createElement('a');
+        link.href = state.logUrl;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        link.className = 'cfg-link';
+        link.textContent = 'open the workflow log';
+        wrap.appendChild(link);
+    }
+    section.appendChild(wrap);
+}
+
+/**
+ * The mandatory confirm. It restates ALL THREE exclusion lanes, because the whole screen
+ * exists to stop them being confused with each other -- and the last moment before a
+ * 17-minute run is the one moment the operator is certain to read.
+ */
+function openConfirm(root, category, snapshotHash, rerender) {
+    const existing = document.querySelector('.cfg-modal');
+    if (existing) existing.remove();
+
+    const modal = el('div', 'cfg-modal');
+    const card = el('div', 'cfg-modal-card');
+    const engine = engineOf();
+    card.appendChild(el('h3', 'cfg-modal-title', engine === 'RPL'
+        ? `Run a ${category.toUpperCase()} replenishment?`
+        : `Run a ${category.toUpperCase()} allocation?`));
+    if (engine === 'RPL') {
+        // Said before the run, not discovered after it: RPL writes no publish bundle,
+        // so it will not appear in the run history the other five tabs read.
+        card.appendChild(el('p', 'cfg-modal-note',
+            'A replenishment run produces the RPL CSVs and the WMS file. It does NOT '
+            + 'become a browsable run - the other tabs read fresh allocations only.'));
+    }
+
+    // syntheticConfig() now folds in the selector block too, so the confirm restates the
+    // WHOLE narrowing -- not just whatever was typed into the builder. A confirm that
+    // showed one and hid the other would be worse than none.
+    const lanes = exclusionLanes(syntheticConfig(), currentRules);
+    const list = el('ul', 'cfg-modal-lanes');
+    for (const lane of lanes) {
+        const item = el('li', `cfg-modal-lane cfg-lane-${lane.id}`);
+        item.appendChild(el('span', 'cfg-lane-label', lane.label));
+        item.appendChild(el('span', 'cfg-lane-life', ` ${lane.lifetime}`));
+        const summary = lane.items.length
+            ? lane.items.map((i) => `${i.count} ${i.dim.replace(/_/g, ' ')}`
+                + `${i.count === 1 ? '' : 's'}${i.side === 'include' ? ' (include)' : ''}`).join(', ')
+            : 'none';
+        item.appendChild(el('span', 'cfg-modal-lane-items', summary));
+        list.appendChild(item);
+    }
+    card.appendChild(list);
+
+    card.appendChild(el('p', 'cfg-modal-note',
+        `Snapshot ${String(snapshotHash).slice(0, 16)}... - this is NOT fresh data. `
+        + 'The run uses the stock and sales the snapshot was extracted with.'));
+    card.appendChild(el('p', 'cfg-modal-note',
+        'Takes 8-17 minutes. You can leave this tab; the dot on it keeps the state.'));
+
+    const actions = el('div', 'cfg-modal-actions');
+    const cancel = el('button', 'cfg-run', 'Cancel');
+    cancel.type = 'button';
+    cancel.addEventListener('click', () => modal.remove());
+    const go = el('button', 'cfg-run cfg-run-primary', 'Yes, run it');
+    go.type = 'button';
+    go.addEventListener('click', async () => {
+        modal.remove();
+        const body = buildDispatchBody({
+            category, snapshotHash,
+            settings: draft.settings,
+            scope: draft.scope,
+            allocationType: engineOf(),
+            rpl: rplBlock(),
+            freshnessVerified: true,
+        });
+        await ensureRunner(rerender).dispatch(body);
+    });
+    actions.append(cancel, go);
+    card.appendChild(actions);
+    modal.appendChild(card);
+    // Click-outside closes; a confirm that traps you is its own problem.
+    modal.addEventListener('click', (event) => { if (event.target === modal) modal.remove(); });
+    document.body.appendChild(modal);
+    go.focus();
+}
+
+/** The draft's narrowings in the shape exclusionLanes expects. */
+function syntheticConfig() {
+    const body = buildDispatchBody({
+        category: (currentRecord && currentRecord.category) || 'jeans',
+        snapshotHash: (currentRecord && currentRecord.snapshot_hash) || '',
+        settings: draft.settings,
+        scope: draft.scope,
+        allocationType: engineOf(),
+        rpl: rplBlock(),
+    });
+    // One builder, so the confirm dialog and the dispatch can never disagree about what
+    // the run was narrowed to.
+    return { include: body.config.include || {}, exclude: body.config.exclude || {} };
+}
+
+function renderEmpty(root, message) {
+    for (const section of root.querySelectorAll('.cfg-section')) section.textContent = '';
+    root.querySelector('.cfg-zones').appendChild(el('p', 'cfg-empty', message));
+}
+
+export function unmount() {
+    host = null;
+    lastKey = null;
+    currentStore = null;
+    savedLookup = { key: null, saved: false, at: null, pending: false };
+    draft = { rules: [], settings: defaultSettings(), scope: defaultScope() };
+}

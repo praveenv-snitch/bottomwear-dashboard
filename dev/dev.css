@@ -1,0 +1,46 @@
+/* Harness chrome only. Nothing here is part of the dashboard's visual language —
+   app.css owns that, and the bench deliberately looks like a bench so a screenshot
+   of it is never mistaken for a screenshot of the product. */
+
+.bench {
+    padding: 1rem;
+    border-top: 2px dashed #cbd5e1;
+    margin-top: 1rem;
+}
+
+.bench-title {
+    font-size: 0.9rem;
+    font-weight: 700;
+    margin: 0 0 0.2rem;
+}
+
+.bench-note {
+    font-size: 0.72rem;
+    color: #64748b;
+    margin: 0 0 0.8rem;
+    max-width: 70ch;
+}
+
+.bench-h {
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    color: #94a3b8;
+    margin: 0 0 0.4rem;
+    text-transform: uppercase;
+}
+
+.bench-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.2rem;
+}
+
+.bench-cell {
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 0.7rem;
+    background: #fff;
+}
+

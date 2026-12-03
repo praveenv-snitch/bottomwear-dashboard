@@ -1,9 +1,13 @@
 """Uploads the static dashboard (public/) to R2 under the "site/" prefix.
 
-Run this after any change to public/index.html, styles.css, script.js,
-allocation_script.js, eligible_stores.js, or data-loader.js -- src/worker.js serves the
-site straight from these R2 objects, not from a wrangler assets binding, so a code change
-only takes effect once this has re-run.
+Run this after any change to anything under public/ -- src/worker.js serves the site
+straight from these R2 objects, not from a wrangler assets binding, so a code change only
+takes effect once this has re-run.
+
+Walks public/ RECURSIVELY and preserves the relative path in the key, so public/v2/app.js
+is served at site/v2/app.js. It was flat until the V2 rehaul added public/v2/; a flat walk
+would have published nothing from that directory while reporting success, and every ES
+module import on the live site would have 404ed.
 
 Needs (env vars -- never hardcode these):
   CLOUDFLARE_ACCOUNT_ID
@@ -19,6 +23,22 @@ import boto3
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(HERE, "public")
+
+# Nothing under public/ is secret -- it is served to every visitor by definition -- but a
+# stray editor backup or OS artifact should not become a live URL.
+SKIP_NAMES = {".DS_Store", "Thumbs.db"}
+SKIP_SUFFIXES = (".prev", ".bak", ".orig", "~")
+
+
+def walk_public():
+    """Every file under public/, at any depth, in a stable order."""
+    for dirpath, dirnames, filenames in os.walk(PUBLIC_DIR):
+        dirnames.sort()
+        dirnames[:] = [d for d in dirnames if not d.startswith((".", "__"))]
+        for filename in sorted(filenames):
+            if filename in SKIP_NAMES or filename.endswith(SKIP_SUFFIXES):
+                continue
+            yield os.path.join(dirpath, filename)
 
 
 def main():
@@ -37,17 +57,19 @@ def main():
     )
 
     uploaded = 0
-    for filename in sorted(os.listdir(PUBLIC_DIR)):
-        local_path = os.path.join(PUBLIC_DIR, filename)
-        if not os.path.isfile(local_path):
-            continue
-        content_type, _ = mimetypes.guess_type(filename)
+    for local_path in walk_public():
+        # Key is the path RELATIVE to public/, with forward slashes, so public/v2/app.js
+        # is served at site/v2/app.js. src/worker.js already serves nested keys -- only
+        # this walk was flat, which would have silently published nothing for the v2
+        # module tree and left the live site 404ing on every import.
+        rel = os.path.relpath(local_path, PUBLIC_DIR).replace(os.sep, "/")
+        content_type, _ = mimetypes.guess_type(local_path)
         content_type = content_type or "application/octet-stream"
-        key = f"site/{filename}"
+        key = f"site/{rel}"
         with open(local_path, "rb") as fh:
             body = fh.read()
         client.put_object(Bucket=bucket, Key=key, Body=body, ContentType=content_type)
-        print(f"  uploaded {filename} -> r2://{bucket}/{key} ({len(body)} bytes, {content_type})")
+        print(f"  uploaded {rel} -> r2://{bucket}/{key} ({len(body)} bytes, {content_type})")
         uploaded += 1
 
     if uploaded == 0:
