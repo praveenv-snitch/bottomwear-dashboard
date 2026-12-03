@@ -2163,14 +2163,27 @@ async function startDataRefresh(btn) {
     }
 
     const startedPolling = Date.now();
-    const maxPollMs = 4 * 60 * 1000; // give up watching after 4 minutes; the run may still finish
+    // FOUR MINUTES WAS SHORTER THAN THE JOB. refresh-data.yml checks out, installs
+    // snowflake-connector + pandas + numpy + boto3 (a minute or two on its own), runs the
+    // whole Snowflake build and then uploads to R2 -- comfortably past four minutes on a
+    // normal day. The old cap turned that into "Still running…" and the page never
+    // reloaded itself, so the only way to see the new numbers was to reload by hand.
+    // Twenty minutes is past any run this workflow has needed; the cap exists to stop an
+    // abandoned tab polling for ever, not to guess the duration.
+    const maxPollMs = 20 * 60 * 1000;
 
     const poll = async () => {
-        const elapsedS = Math.round((Date.now() - startedPolling) / 1000);
-        setLabel(`Refreshing… (${elapsedS}s)`);
+        const elapsedMs = Date.now() - startedPolling;
+        const elapsedS = Math.round(elapsedMs / 1000);
+        setLabel(elapsedS < 90 ? `Refreshing… (${elapsedS}s)`
+            : `Refreshing… (${Math.floor(elapsedS / 60)}m ${elapsedS % 60}s)`);
 
-        if (Date.now() - startedPolling > maxPollMs) {
-            setLabel('Still running…', 'Taking longer than expected -- check GitHub Actions.');
+        // Poll every 5s while a fast run could still finish, then ease off: a 20-minute
+        // watch at 5s is 240 requests through the Worker to GitHub for no added accuracy.
+        const nextDelay = elapsedMs < 2 * 60 * 1000 ? 5000 : 10000;
+
+        if (elapsedMs > maxPollMs) {
+            setLabel('Still running…', 'Over 20 minutes -- check GitHub Actions for this run.');
             btn.disabled = false;
             return;
         }
@@ -2181,7 +2194,7 @@ async function startDataRefresh(btn) {
             run = await res.json();
         } catch (err) {
             console.error('Refresh status check failed', err);
-            setTimeout(poll, 5000);
+            setTimeout(poll, nextDelay);
             return;
         }
 
@@ -2196,13 +2209,21 @@ async function startDataRefresh(btn) {
         // showing as the latest) -- keep polling until GitHub reflects the one we just fired.
         const isOurRun = run.created_at && new Date(run.created_at).getTime() >= triggeredAt;
         if (!isOurRun || run.status !== 'completed') {
-            setTimeout(poll, 5000);
+            setTimeout(poll, nextDelay);
             return;
         }
 
         if (run.conclusion === 'success') {
             setLabel('Refreshed! Reloading…');
-            setTimeout(() => window.location.reload(), 1200);
+            // NOT `location.reload()`. The Worker serves site assets with
+            // `max-age=300`, so a plain reload inside that window can re-run the OLD
+            // script.js against the new data. A fresh URL cannot hit that cache. The
+            // data itself is `no-store` and was never the stale part.
+            setTimeout(() => {
+                const fresh = new URL(window.location.href);
+                fresh.searchParams.set('refreshed', String(Date.now()));
+                window.location.replace(fresh.toString());
+            }, 1200);
         } else {
             setLabel('Refresh failed', `Run ${run.conclusion || 'did not succeed'} -- see ${run.html_url || 'GitHub Actions'}.`);
             btn.disabled = false;
