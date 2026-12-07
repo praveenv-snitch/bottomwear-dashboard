@@ -1038,15 +1038,20 @@ function renderDispatch(root, rerender) {
     const row = el('div', 'cfg-dispatch-row');
     const runButton = el('button', 'cfg-run cfg-run-primary', 'Run allocation');
     runButton.type = 'button';
-    // A run needs a snapshot to run against, and SNAPSHOT mode is all P8 ships. Without
-    // one there is nothing to dispatch, so the button says that rather than 400ing.
-    // IST is not "not wired yet", it is deliberately not dispatchable. Its production
-    // source is a live Snowflake query needing an interactive Duo approval (P9), and the
-    // snapshot fallback is development-only -- IST moves real stock, so a button here
-    // would produce transfer instructions from a seven-week-old snapshot. See istPanel().
+    // THE BUTTON NO LONGER BORROWS A SNAPSHOT FROM A PAST RUN (P9, 2026-12-07).
+    //
+    // It used to be disabled unless the selected run record carried a snapshot_hash,
+    // because SNAPSHOT mode was the only thing CI could do -- and the hash it dispatched
+    // with was whatever the run you happened to be LOOKING at had used. So the freshest
+    // data on the machine was unreachable, and the button silently ran against whatever
+    // was lying around. A run now extracts its own data, so there is nothing to borrow.
+    //
+    // IST is still deliberately not dispatchable, and for an unrelated reason: it moves
+    // real stock between real stores through run_ist.py, which takes a different request
+    // shape entirely. See istPanel().
     const engine = engineOf();
     const istNotWired = engine === 'IST';
-    const blocked = runState.active || !snapshotHash || istNotWired;
+    const blocked = runState.active || istNotWired;
     runButton.textContent = { RPL: 'Run replenishment', IST: 'Run IST' }[engine]
         || 'Run allocation';
     runButton.disabled = blocked;
@@ -1074,12 +1079,6 @@ function renderDispatch(root, rerender) {
         row.appendChild(stop);
     }
     section.appendChild(row);
-
-    if (!snapshotHash) {
-        section.appendChild(el('p', 'cfg-blocked',
-            'This run published no snapshot hash, so there is nothing to re-run against. '
-            + 'Pick a run that was executed from a frozen snapshot.'));
-    }
 
     renderOutcome(section, runState.outcome);
     if (runState.phase || runState.active) renderProgress(section, runState);
@@ -1375,9 +1374,12 @@ function openConfirm(root, category, snapshotHash, rerender) {
     }
     card.appendChild(list);
 
+    // This paragraph used to read "this is NOT fresh data" and name the borrowed
+    // snapshot. Both halves stopped being true in the same change; a confirm dialog that
+    // describes the previous design is worse than no confirm at all.
     card.appendChild(el('p', 'cfg-modal-note',
-        `Snapshot ${String(snapshotHash).slice(0, 16)}... - this is NOT fresh data. `
-        + 'The run uses the stock and sales the snapshot was extracted with.'));
+        'Reads live stock and sales from Snowflake when the run starts. The snapshot it '
+        + 'extracts is kept, so this exact run can be reproduced later.'));
     card.appendChild(el('p', 'cfg-modal-note',
         'Takes 8-17 minutes. You can leave this tab; the dot on it keeps the state.'));
 
@@ -1390,7 +1392,12 @@ function openConfirm(root, category, snapshotHash, rerender) {
     go.addEventListener('click', async () => {
         modal.remove();
         const body = buildDispatchBody({
-            category, snapshotHash,
+            category,
+            // Live, not a replay. buildDispatchBody drops snapshot_hash outside SNAPSHOT
+            // mode, and the Worker's validator stops requiring one -- so nothing has to
+            // be picked, and nothing can be picked wrong.
+            inputMode: 'SNOWFLAKE',
+            snapshotHash,
             settings: draft.settings,
             scope: draft.scope,
             allocationType: engineOf(),

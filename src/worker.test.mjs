@@ -294,6 +294,14 @@ await test('SNAPSHOT mode without a snapshot hash is refused', () => {
         .some((e) => e.includes('snapshot_hash required')));
 });
 
+await test('SNOWFLAKE mode needs no snapshot hash -- it produces its own', () => {
+    // The contract the Run Allocation button now depends on. The run extracts live and
+    // the snapshot is its OUTPUT, so there is no hash for the caller to supply and
+    // demanding one would reject every live run. Guards against someone "tidying" the
+    // SNAPSHOT-only condition in validateRunRequest into an unconditional one.
+    assert.deepEqual(ok({ category: 'jeans', input_mode: 'SNOWFLAKE' }), []);
+});
+
 await test('an unknown category is refused', () => {
     assert.ok(ok({ category: 'shirts' }).some((e) => e.includes('jeans or trousers')));
 });
