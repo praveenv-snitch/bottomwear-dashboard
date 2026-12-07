@@ -51,6 +51,14 @@ export class Chrome {
         this.categoryToggle = this.buildCategory();
         bar.appendChild(this.categoryToggle);
 
+        // A slot the ACTIVE TAB fills with its own controls. Trends puts its scope
+        // selector here: company / cluster / store is that tab's primary control, and a
+        // second bar underneath this one to hold a single select is a band of chrome
+        // charging rent for one word. Cleared on every tab change, so a tab can never
+        // leave its controls behind on another tab.
+        this.tabSlot = div('chrome-tabslot');
+        bar.appendChild(this.tabSlot);
+
         // Everything about VIEWING a past run. Hidden on Run Configuration, which is
         // about the NEXT one -- a run picker there invites you to pick a run you are not
         // about to touch.
@@ -93,6 +101,16 @@ export class Chrome {
         return bar;
     }
 
+    /**
+     * Put a tab's own control into the bar. The tab owns the node and its listeners;
+     * the chrome only gives it a place to sit and clears it on the next tab change.
+     */
+    setTabControls(node) {
+        if (!this.tabSlot) return;
+        this.tabSlot.textContent = '';
+        if (node) this.tabSlot.appendChild(node);
+    }
+
     toggleMenu(force) {
         const open = force !== undefined ? force : this.menu.hidden;
         this.menu.hidden = !open;
@@ -121,13 +139,28 @@ export class Chrome {
      */
     applyMode(tab, record) {
         const configuring = tab === 'config';
+        // TRENDS DOES NOT READ A RUN. It is a series over DAYS -- the same chart whichever
+        // run you last looked at -- so a run picker, a comparison picker and a delta
+        // toggle in its bar are three controls that change nothing on screen. Offering a
+        // control that does nothing is worse than not offering it: people conclude the
+        // page is broken rather than that the control is irrelevant.
+        //
+        // STORE HEALTH DOES NOT READ A RUN EITHER, for the same reason by a different
+        // route: it shows what the estate holds TODAY, from /api/data/*, with no run id
+        // anywhere in its data path. It only started mattering on 2026-12-07, when the
+        // tab stopped being a stub and began hosting the real page.
+        const readsRun = tabReadsRun(tab);
         this.el.classList.toggle('is-configuring', configuring);
-        if (this.runControls) this.runControls.hidden = configuring;
+        if (this.runControls) this.runControls.hidden = !readsRun;
         const label = (TABS.find((t) => t.id === tab) || {}).label || 'Allocation';
         this.title.textContent = configuring ? 'Run configuration' : label;
         // The category is a field of the form on this tab; the chrome toggle would be a
         // second control for the same value, and the two would race.
         if (this.categoryToggle) this.categoryToggle.hidden = configuring;
+        if (this.tabSlot && this._slotTab !== tab) {
+            this.tabSlot.textContent = '';
+            this._slotTab = tab;
+        }
         if (this.runRef) {
             this.runRef.hidden = !configuring;
             // A date and time, as a badge. The sentence it replaced ("settings read
@@ -297,9 +330,14 @@ export class Chrome {
         // Neither hides data. The published evidence is correct in both cases, and that
         // is the whole reason P0a made a blocked run write a bundle at all.
         const notes = [];
-        // Both notes describe the run being VIEWED. On Run Configuration nothing is being
-        // viewed, so they are two lines of warning about something you are not doing.
-        if (this.state.tab === 'config') {
+        // Both notes describe the run being VIEWED. On a tab that does not read a run,
+        // nothing is being viewed, so they are a warning about something you are not
+        // doing -- and a "SCOPED RUN: 18 stores" line above Store Health's 136-store
+        // table is worse than noise, because it looks like it is describing the table.
+        //
+        // Same predicate as the run controls, deliberately: a tab that is not offered a
+        // run picker must not be told about the run it is not picking.
+        if (!tabReadsRun(this.state.tab)) {
             this.banner.classList.add('v2-banner-hidden');
             this.banner.textContent = '';
             return;
@@ -312,6 +350,14 @@ export class Chrome {
         this.banner.classList.toggle('v2-banner-hidden', notes.length === 0);
         this.banner.textContent = notes.join('  ·  ');
     }
+}
+
+// WHICH TABS ARE ABOUT A RUN. One list, because two copies of it drift: the first time
+// they did, a tab had no run picker and still carried a banner describing the run it
+// could not pick. Config is excluded because the run is a field of its own form;
+// Trends is a series over days; Store Health is today's estate from /api/data/*.
+function tabReadsRun(tab) {
+    return tab !== 'config' && tab !== 'trends' && tab !== 'store-health';
 }
 
 function runLabel(r) {

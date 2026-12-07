@@ -381,6 +381,17 @@ class Handler(SimpleHTTPRequestHandler):
             if ".." in relative:
                 return self.send_json({"error": "not_found"}, 404)
             return self.serve_file(os.path.join(REPO, relative))
+
+        # THE SAME REWRITE handleSiteRequest DOES, so "/" is the v2 shell here too and the
+        # legacy page keeps its own address for the Store Health frame to load. Mirrored
+        # rather than shared because this file is a stand-in for the Worker, not an import
+        # of it -- if the two drift, local stops predicting production, which is the one
+        # job this server has. The query string is dropped on purpose: embed=1 is read by
+        # the browser from location.search, never by the server.
+        if parsed.path in ("/", "/index.html"):
+            self.path = "/v2/index.html"
+        elif parsed.path == "/legacy.html":
+            self.path = "/index.html"
         return super().do_GET()
 
     def serve_api(self, name, match, query):

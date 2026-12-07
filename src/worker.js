@@ -54,7 +54,7 @@ const RUN_ID = '([A-Za-z0-9_.-]{1,80})';
 // being latest. Caught by a test; left here as the guard rather than the comment.
 const RESERVED_RUN_IDS = new Set(['latest', 'index', '_inflight', 'mapping', 'exports']);
 
-const GITHUB_REPO = 'Kanishk-snitch/bottomwear-dashboard';
+const GITHUB_REPO = 'praveenv-snitch/bottomwear-dashboard';
 const REFRESH_WORKFLOW_FILE = 'refresh-data.yml';
 
 // The engine lives in its own private repo, pushed 2026-11-20 (rehaul phase P0.5).
@@ -62,7 +62,7 @@ const REFRESH_WORKFLOW_FILE = 'refresh-data.yml';
 // than pretending to dispatch. The workflow file must exist on `main` in that repo
 // before a dispatch can succeed; if it does not, GitHub answers 404 and handleTriggerRun
 // surfaces that as 502 rather than silently reporting success.
-const ENGINE_REPO = 'Kanishk-snitch/bottomwear-engine';
+const ENGINE_REPO = 'praveenv-snitch/bottomwear-engine';
 const ALLOCATION_WORKFLOW_FILE = 'allocation-run.yml';
 const ENGINE_REPO_READY = true;
 
@@ -187,7 +187,26 @@ async function handleDataRequest(match, url, env) {
 async function handleSiteRequest(url, env) {
     // A directory request resolves to its index, so /v2/ works and nobody has to be
     // told to type /v2/index.html. "/" is the same rule with an empty directory name.
-    const raw = url.pathname.endsWith('/') ? `${url.pathname}index.html` : url.pathname;
+    let raw = url.pathname.endsWith('/') ? `${url.pathname}index.html` : url.pathname;
+
+    // THE V2 SHELL IS THE SITE (2026-12-07). "/" used to serve the legacy page, which
+    // linked out to /v2/ -- two documents, two navs, a full page load between them. The
+    // shell now answers at the root and hosts Store Health in its own tab, so a reader
+    // who opens the live link sees ONE site and never jumps between dashboards.
+    //
+    // Both of these are rewrites, NOT redirects, so the address bar keeps saying "/" and
+    // a bookmarked /v2/ link keeps working without bouncing anyone.
+    //
+    // The legacy document is still served, at its own path, for two reasons: the shell's
+    // Store Health tab frames it, and it stays reachable on its own for a side-by-side
+    // comparison against the ported version when that lands. It is the SAME R2 object
+    // (site/index.html) either way -- the file is not duplicated, only addressed twice.
+    if (raw === '/index.html') {
+        raw = '/v2/index.html';
+    } else if (raw === '/legacy.html') {
+        raw = '/index.html';
+    }
+
     const path = raw.replace(/^\//, '');
     // R2 keys are flat strings, so ".." is not traversal here -- but a key built from
     // unvalidated path text is a habit worth not having, and such a request could only

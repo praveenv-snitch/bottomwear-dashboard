@@ -6,6 +6,31 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Snitch — Bottomwear Analytics</title>
     <link rel="stylesheet" href="styles.css?v=20261026a">
+
+    <!--
+        EMBED MODE (2026-12-07). This page is served two ways:
+
+          /legacy.html            on its own, exactly as before
+          /legacy.html?embed=1    inside the v2 shell's Store Health tab
+
+        In embed mode its own top nav and its own category toggle are hidden, because the
+        shell already has both and two of each is how a reader loses track of which one
+        they just clicked. Nothing else about the page changes -- same scripts, same
+        /api/data/* fetches, same figures. See public/v2/tabs/store-health.js.
+
+        The class goes on in the HEAD, before first paint. Doing it on DOMContentLoaded
+        would show the nav for a frame or two and then yank it, which reads as a bug.
+    -->
+    <script>
+        if (new URLSearchParams(location.search).get('embed') === '1') {
+            document.documentElement.classList.add('embed-mode');
+        }
+    </script>
+    <style>
+        .embed-mode .top-nav { display: none; }
+        /* The shell's own Jeans/Trousers buttons drive this page by postMessage. */
+        .embed-mode .alloc-category-toggle { display: none; }
+    </style>
 </head>
 
 <body>
@@ -354,6 +379,31 @@
     <!-- P11: eligible_stores.js was dropped with the export sheet that was its only
          reader. The file stays in the repo; it is simply no longer loaded. -->
     <script src="data-loader.js?v=20261026a"></script>
+
+    <!--
+        EMBED MODE: let the shell's category buttons drive this page.
+
+        It CLICKS THE EXISTING BUTTON rather than calling into script.js. The toggle's
+        handler does more than swap a variable -- it re-renders the tables, the KPIs and
+        the chart, and it is the only thing that knows the full list. Reaching past it
+        would mean copying that sequence here and keeping the copy in step forever.
+
+        Guarded three ways, because a message handler on a same-origin frame is reachable
+        from anything that can get a handle to this window: wrong origin, wrong shape, or
+        a category this page does not have, and nothing happens.
+    -->
+    <script>
+        window.addEventListener('message', function (e) {
+            if (e.origin !== window.location.origin) return;
+            var d = e.data;
+            if (!d || d.type !== 'snitch:category') return;
+            if (d.value !== 'denims' && d.value !== 'trousers') return;
+            var btn = document.getElementById('btn-' + d.value);
+            // `.active` means it is already showing; clicking again would re-render for
+            // nothing, and on this page that is a visible flicker.
+            if (btn && !btn.classList.contains('active')) btn.click();
+        });
+    </script>
 </body>
 
 </html>
