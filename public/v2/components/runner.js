@@ -213,9 +213,31 @@ export function describeOutcome(status, json = {}) {
                  message: 'Dispatch is not configured on the Worker (no GitHub token).' };
     }
     if (status === 502) {
+        // REPORT WHAT GITHUB SAID; DO NOT ASSERT A CAUSE (2026-12-07).
+        //
+        // This used to read "the most likely cause is that allocation-run.yml is not on
+        // main in the engine repo yet" whatever had actually happened. That was true
+        // once and became a lie the moment the workflow landed (engine e58d967) -- the
+        // screen kept naming a fixed problem while the real one went unnamed.
+        //
+        // The Worker has always passed GitHub's own status through in `json.status`;
+        // nothing read it. These three mean genuinely different things and have
+        // genuinely different fixes, so they are now told apart.
+        const gh = Number(json.status) || null;
+        const cause = gh === 404
+            ? 'allocation-run.yml is not on main in the engine repo, or the token cannot '
+              + 'see that repo at all.'
+            : gh === 403
+            ? 'the token may not dispatch workflows there -- either Actions is disabled '
+              + 'on the engine repo, or the PAT lacks the workflow (Actions: write) '
+              + 'scope. Listing runs only needs read, so a token can pass a status check '
+              + 'and still be refused here.'
+            : gh === 422
+            ? 'GitHub accepted the request but rejected its inputs -- the workflow on '
+              + 'main declares a different set from the one the Worker sent.'
+            : 'no further detail was returned.';
         return { kind: 'failed',
-                 message: 'GitHub refused the dispatch. The most likely cause is that '
-                        + 'allocation-run.yml is not on main in the engine repo yet.' };
+                 message: `GitHub refused the dispatch${gh ? ` (HTTP ${gh})` : ''}: ${cause}` };
     }
     return { kind: 'failed', message: `Dispatch failed (HTTP ${status}).` };
 }

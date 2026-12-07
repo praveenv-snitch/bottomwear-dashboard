@@ -124,19 +124,44 @@ function r2Response(object, { contentType = 'application/json; charset=utf-8', c
     // R2 still stores them gzipped, and the edge still compresses the response on the
     // wire, so the bytes crossing the network are the same size as before.
     let body = object.body;
+    let inflated = false;
     if (encoding && encoding.toLowerCase() === 'gzip') {
         body = object.body.pipeThrough(new DecompressionStream('gzip'));
+        inflated = true;
         // deliberately NO content-encoding header: the body is plain JSON from here on,
         // and claiming otherwise is the bug this replaced.
     } else if (encoding) {
         headers.set('content-encoding', encoding);
         headers.set('vary', 'accept-encoding');
     }
-    if (object.httpEtag) {
-        headers.set('etag', object.httpEtag);
+
+    // THE ETAG NAMES THE REPRESENTATION, NOT THE OBJECT (fixed 2026-12-07, straight
+    // after the inflate above went live).
+    //
+    // An etag identifies the bytes a client would receive. R2's `httpEtag` identifies
+    // the bytes R2 STORES, and the moment the Worker started inflating, those two
+    // stopped being the same thing -- while the etag carried on saying they were.
+    //
+    // That is not a cosmetic distinction. Every browser that loaded the site before the
+    // inflate landed holds a cached GZIP body under this etag. `no-cache` makes it
+    // revalidate, the etag still matches, this returns 304, and the browser reuses the
+    // body it already has -- the broken one. The fix deploys and the page stays broken,
+    // per browser, until someone clears a cache. It showed up as /api/trends/panels
+    // failing while the rest of the Trends tab worked: one payload's cache entry
+    // survived the reload that replaced the others.
+    //
+    // Suffixing inside the quotes makes an old entry unmatchable, so revalidation
+    // returns a full 200 with the inflated body exactly once and the cache self-heals.
+    // No client has to be told anything.
+    let etag = object.httpEtag;
+    if (etag && inflated) {
+        etag = /"$/.test(etag) ? `${etag.slice(0, -1)}~inflated"` : `${etag}~inflated`;
+    }
+    if (etag) {
+        headers.set('etag', etag);
         // A reload of a 3 MB options payload should cost nothing once it is in the cache.
         const inm = request && request.headers.get('if-none-match');
-        if (inm && inm === object.httpEtag) {
+        if (inm && inm === etag) {
             return new Response(null, { status: 304, headers });
         }
     }
@@ -699,7 +724,25 @@ async function handleTriggerRun(match, url, env, request) {
             body: JSON.stringify({
                 ref: 'main',
                 inputs: {
-                    category, input_mode: mode,
+                    // UPPERCASE, because the workflow declares `category` as a CHOICE of
+                    // [JEANS, TROUSERS] and GitHub validates a choice against its options
+                    // -- `jeans` is not `JEANS`, and the whole dispatch comes back 422.
+                    //
+                    // The 422 was lucky. allocation-run.yml derives its working key with
+                    //   CATEGORY_KEY: ${{ inputs.category == 'JEANS' && 'jeans' || 'trousers' }}
+                    // so a lowercase `jeans` would not have matched that test and would
+                    // have fallen through to 'trousers' -- every jeans run reporting its
+                    // progress, and writing its in-flight record, under the wrong
+                    // category. GitHub refusing the request is a far better outcome than
+                    // the request succeeding quietly against the wrong book.
+                    //
+                    // Everything else here is already upper-cased by validateRunRequest
+                    // (`mode`, `allocationType`); `category` was the one it lower-cased,
+                    // because the REST of the Worker -- R2 keys, run ids, the response
+                    // below -- is lowercase. The conversion belongs here, at the one
+                    // boundary where the other vocabulary starts.
+                    category: category.toUpperCase(),
+                    input_mode: mode,
                     allocation_type: allocationType,
                     // Empty string, not '{}' -- the workflow reads '' as "no RPL block"
                     // and anything else as JSON, so an empty object would be a block.

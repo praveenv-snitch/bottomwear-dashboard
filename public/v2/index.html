@@ -29,8 +29,8 @@
         modules it pulls resolve their own imports against the MODULE's URL, not the
         page's, so ./router.js inside app.js is still correct.
     -->
-    <link rel="stylesheet" href="/styles.css?v=20261207b">
-    <link rel="stylesheet" href="/v2/app.css?v=20261207b">
+    <link rel="stylesheet" href="/styles.css?v=20261207c">
+    <link rel="stylesheet" href="/v2/app.css?v=20261207c">
 </head>
 
 <body class="v2-body">
@@ -42,7 +42,7 @@
     </noscript>
 
     <script type="module">
-        import { boot } from '/v2/app.js?v=20261207b';
+        import { boot } from '/v2/app.js?v=20261207c';
 
         boot({ root: document.getElementById('v2-root') }).catch((err) => {
             // A failure here means no chrome rendered at all, so there is nowhere in the
