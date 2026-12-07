@@ -21,6 +21,7 @@ import hashlib as _hashlib
 import hmac as _hmac
 import mimetypes
 import os
+import sys
 import urllib.parse as _urlparse
 import urllib.request as _urlrequest
 
@@ -165,7 +166,17 @@ def main():
         print("boto3 not installed -- using the built-in SigV4 uploader.")
         client = _StdlibR2(endpoint, access_key, secret_key)
 
+    # --dry-run was ADVERTISED and never implemented (deploy_with_creds.py's docstring
+    # offers `r2_upload_site.py --dry-run` as the safe preview). argv was not read at all,
+    # so the flag was silently ignored and the "preview" published the site. A documented
+    # safe flag that quietly performs the unsafe action is worse than no flag at all.
+    dry_run = "--dry-run" in sys.argv[1:]
+    if dry_run:
+        print("DRY RUN -- nothing is uploaded.")
+        print()
+
     uploaded = 0
+    keys = []
     for local_path in walk_public():
         # Key is the path RELATIVE to public/, with forward slashes, so public/v2/app.js
         # is served at site/v2/app.js. src/worker.js already serves nested keys -- only
@@ -177,24 +188,36 @@ def main():
         key = f"site/{rel}"
         with open(local_path, "rb") as fh:
             body = fh.read()
+        if dry_run:
+            print(f"  would upload {rel} -> r2://{bucket}/{key} "
+                  f"({len(body)} bytes, {content_type})")
+            uploaded += 1
+            continue
         client.put_object(Bucket=bucket, Key=key, Body=body, ContentType=content_type)
         print(f"  uploaded {rel} -> r2://{bucket}/{key} ({len(body)} bytes, {content_type})")
+        keys.append((key, local_path))
         uploaded += 1
 
     if uploaded == 0:
         raise SystemExit(f"No files found in {PUBLIC_DIR}")
+    if dry_run:
+        print()
+        print(f"{uploaded} file(s) would be uploaded. Nothing was written.")
+        return
 
-    # READ BACK WHAT MATTERS. Every PUT above returned 2xx, but "the request succeeded"
-    # and "the bytes are there" are different claims, and the gap between them is a live
-    # site serving a truncated module with no error anywhere. These four are the ones a
-    # blank page traces back to: the two entry documents, the stylesheet and the shell's
-    # boot script. Checking all 34 would cost 34 more round trips to re-prove the same
-    # thing about files that fail loudly on their own.
+    # READ BACK EVERYTHING THAT WAS JUST WRITTEN. Every PUT above returned 2xx, but "the
+    # request succeeded" and "the bytes are there" are different claims, and the gap
+    # between them is a live site serving a truncated module with no error anywhere.
+    #
+    # This used to check a fixed four -- the entry documents, the stylesheet, the boot
+    # script -- reasoning that everything else fails loudly on its own. It does not. A
+    # deploy exists to ship the files that CHANGED, and that fixed list is made of the
+    # files least likely to have changed: on 2026-12-07 the only changed file was
+    # v2/tabs/config.js, and it was precisely the one not verified. A HEAD is cheap; a
+    # tab that silently keeps the previous behaviour is not.
     print()
-    checks = ["site/index.html", "site/v2/index.html", "site/v2/app.js", "site/v2/app.css"]
     bad = 0
-    for key in checks:
-        local = os.path.join(PUBLIC_DIR, key[len("site/"):].replace("/", os.sep))
+    for key, local in keys:
         expected = os.path.getsize(local)
         try:
             if hasattr(client, "object_size"):
@@ -210,7 +233,8 @@ def main():
         print(f"  verify {key}: {actual:,} bytes  "
               f"{'MATCH' if ok else f'MISMATCH (local {expected:,})'}")
     if bad:
-        raise SystemExit(f"{bad} object(s) did not verify -- DO NOT deploy the Worker yet.")
+        raise SystemExit(f"{bad} of {len(keys)} object(s) did not verify -- "
+                         f"DO NOT deploy the Worker yet.")
     print(f"\n{uploaded} files uploaded and verified.")
 
 
