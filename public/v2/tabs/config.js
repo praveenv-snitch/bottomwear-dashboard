@@ -104,6 +104,12 @@ let currentStore = null;
 //: 4 s poll does not re-ask. `key` is `${category}/${runId}`; a different key means the
 //: answer on hand is about a different run and must not be shown.
 let savedLookup = { key: null, saved: false, at: null, pending: false };
+
+//: The Saved allocations link. Held on the module because it lives in the CHROME, which
+//: clears its slots on every tab change -- so update() has to put it back, and the node
+//: it puts back has to be the same one mount() built.
+let savedLink = null;
+
 //: Set by the tab, read by chrome.js for the nav dot, so both render from one source.
 export function currentRunState() { return runState; }
 
@@ -152,7 +158,7 @@ function el(tag, className, text) {
     return node;
 }
 
-export async function mount({ el: root }) {
+export async function mount({ el: root, chrome }) {
     host = root;
     root.textContent = '';
     root.classList.add('cfg-root');
@@ -163,12 +169,25 @@ export async function mount({ el: root }) {
     // button to 2,351px on a 2,414px page. With policy behind a drawer the form is short
     // enough that the end of it is the right place for the button, and the end of a form
     // is where a submit belongs.
+    // Saved allocations goes in the CHROME, beside the run badge (Kanishk, 2026-12-07:
+    // "set it near the date badge"). It was a strip of its own at the top of the page,
+    // which is a third bar on a page that already has a header and a form.
+    //
+    // Putting it in the chrome also fixes a quieter problem: renderEmpty() clears every
+    // `.cfg-section`, so an in-page link vanished exactly in the state where someone is
+    // most likely to want it -- "no published run in this category yet". A way out of a
+    // page should not disappear when the page has nothing on it.
+    savedLink = el('a', 'cfg-saved-link', 'Saved allocations →');
+    savedLink.href = '#/saved';
+    savedLink.title = 'Every run registered with Save output, newest first.';
+
     for (const id of ['zones', 'summary', 'dispatch']) {
         const section = el('section', `cfg-section cfg-${id}`);
         section.dataset.section = id;
         root.appendChild(section);
     }
     root.querySelector('.cfg-zones').appendChild(el('p', 'cfg-loading', 'Loading run configuration...'));
+    if (chrome) chrome.setRightControls(savedLink);
 }
 
 /** Governed rules as plain objects. A run that published none yields []. */
@@ -206,7 +225,11 @@ function readStoreDims(frame) {
     return out;
 }
 
-export async function update({ el: root, store, params, state }) {
+export async function update({ el: root, store, params, state, chrome }) {
+    // The chrome clears its slots on every tab change, so the link is reinstated on
+    // re-entry or it is gone the second time anyone opens this tab. Before the early
+    // returns below, because the empty state is exactly when it is wanted most.
+    if (chrome) chrome.setRightControls(savedLink);
     const cat = params.cat || 'trousers';
     const runId = params.run;
     if (!runId) {
@@ -1104,7 +1127,7 @@ function renderOutputs(section, state, ctx = null) {
     const open = document.createElement('a');
     open.className = 'cfg-output-link';
     open.href = '#/run?cat=' + encodeURIComponent(cat) + '&run=' + encodeURIComponent(runId);
-    open.textContent = 'Open this run on Allocation Run';
+    open.textContent = 'Open this run on Allocation Results';
     wrap.appendChild(open);
 
     if (blocked) {
@@ -1217,7 +1240,12 @@ function saveOutputRow(cat, runId, blocked, ctx) {
         csvBtn.disabled = false;
     });
 
-    row.append(saveBtn, csvBtn);
+    // The answer to "where does it go?" at the moment the question is asked, rather than
+    // only in the bar at the top of the page.
+    const toList = el('a', 'cfg-saved-link cfg-saved-inline', 'Saved allocations →');
+    toList.href = '#/saved';
+
+    row.append(saveBtn, csvBtn, toList);
     box.appendChild(row);
     box.appendChild(status);
     if (blocked) {
@@ -1400,7 +1428,8 @@ function renderEmpty(root, message) {
     root.querySelector('.cfg-zones').appendChild(el('p', 'cfg-empty', message));
 }
 
-export function unmount() {
+export function unmount(ctx) {
+    if (ctx && ctx.chrome) ctx.chrome.setRightControls(null);
     host = null;
     lastKey = null;
     currentStore = null;

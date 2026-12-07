@@ -27,9 +27,31 @@
         }
     </script>
     <style>
+        /* NO NAV AT ALL IN EMBED MODE. ONE HEADER, NOT TWO. (Kanishk, 2026-12-07:
+           "why separate headers".)
+
+           This took three goes, and the two wrong ones are worth keeping written down
+           because each failed for its own reason:
+
+           1. `display: none` on the whole .top-nav took the Refresh Data button, the
+              Export Excel button and the run-date badge with it -- they live in
+              .nav-right-controls, INSIDE this nav. Refresh Data is the button the eleven
+              Actions secrets exist for, so losing it is not cosmetic.
+           2. Keeping the bar and hiding only .nav-logo / .nav-links kept those three
+              controls, but left a second full-height header strip under the shell's own
+              chrome. Two bars for one page.
+
+           The fix is to move the three controls OUT of this document: the shell renders
+           its own Export Excel, Refresh Data and run-date badge in its header and drives
+           these originals through the DOM (same origin, see v2/tabs/store-health.js).
+           The originals stay in the markup -- script.js binds to them by id and reads
+           them back -- they are simply not displayed here.
+
+           .page-wrapper is `position: absolute; top: 52px`, a hard-coded offset for this
+           nav's height, so removing the nav without also zeroing that leaves a band of
+           empty white. Both lines are needed; neither works alone. */
         .embed-mode .top-nav { display: none; }
-        /* The shell's own Jeans/Trousers buttons drive this page by postMessage. */
-        .embed-mode .alloc-category-toggle { display: none; }
+        .embed-mode .page-wrapper { top: 0; }
     </style>
 </head>
 

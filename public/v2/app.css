@@ -2316,3 +2316,153 @@ body.v2-body,
     border: 0;
     background: #fff;
 }
+
+/* ── Saved allocations ─────────────────────────────────────────────────────
+ * The page behind the Saved allocations button on Run Allocation, plus the button
+ * itself. Both were added on 2026-12-07: the save path existed since 2026-12-02 and
+ * nothing read it back.
+ *
+ * It borrows the type scale and the link colour already in use on Run Allocation
+ * rather than introducing a third, so arriving here does not read as a different
+ * product. */
+
+/* The right-hand chrome slot: a tab's actions and status, beside the run badge.
+ *
+ * Empty it must disappear entirely, or it eats the free space on every tab that
+ * puts nothing in it and the run badge stops being flush right. */
+.chrome-rightslot { display: flex; align-items: center; gap: 0.6rem; margin-left: auto; }
+.chrome-rightslot:empty { display: none; }
+
+/* TWO `margin-left: auto` SIBLINGS SPLIT THE FREE SPACE EQUALLY -- they do not
+ * queue up. Left alone, the slot and the run badge land either side of the gap
+ * with the slot stranded mid-bar, which is not "near the date badge" by any
+ * reading. Only the slot takes the space; the badge then sits against it. */
+.chrome-rightslot:not(:empty) + .chrome-runref { margin-left: 0; }
+
+.cfg-saved-link {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--pct-blue, #2563eb);
+    text-decoration: none;
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 6px;
+    padding: 0.3rem 0.8rem;
+    background: var(--panel-bg, #fff);
+}
+
+.cfg-saved-link:hover { border-color: var(--pct-blue, #2563eb); }
+
+/* Inline, next to Save output: a link, not a third button competing with the two
+   that do something. */
+.cfg-saved-inline {
+    border: 0;
+    background: none;
+    padding: 0.3rem 0.2rem;
+    align-self: center;
+}
+
+.sv-root { padding: 1rem 1.2rem 2rem; overflow: auto; }
+
+.sv-header { margin-bottom: 1rem; }
+.sv-title { font-size: 1.05rem; font-weight: 700; color: var(--ink, #0f172a); margin: 0 0 0.3rem; }
+.sv-sub { font-size: 0.8rem; color: var(--ink-soft, #334155); margin: 0 0 0.5rem; max-width: 62ch; line-height: 1.45; }
+.sv-back { font-size: 0.8rem; font-weight: 600; color: var(--pct-blue, #2563eb); text-decoration: none; }
+.sv-count { font-size: 0.75rem; color: var(--ink-soft, #334155); margin: 0 0 0.6rem; }
+.sv-empty, .sv-loading { font-size: 0.8rem; color: var(--missing, #94a3b8); }
+
+.sv-list { display: flex; flex-direction: column; gap: 0.6rem; }
+
+.sv-row {
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 8px;
+    background: var(--panel-bg, #fff);
+    padding: 0.7rem 0.9rem;
+}
+
+.sv-row-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.sv-row-link { font-size: 0.9rem; font-weight: 700; color: var(--ink, #0f172a); text-decoration: none; }
+.sv-row-link:hover { color: var(--pct-blue, #2563eb); }
+
+.sv-chip {
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    border-radius: 999px;
+    padding: 0.1rem 0.5rem;
+    background: #f1f5f9;
+    color: var(--ink-soft, #334155);
+}
+
+.sv-chip-stage { background: #ede9fe; color: #4c3fc7; }
+/* Amber, not red: the run is saveable evidence, it is simply not dispatchable. Red
+   is reserved for gate failure elsewhere in the shell. */
+.sv-chip-warn { background: #fef3c7; color: #92400e; }
+
+.sv-row-meta { display: flex; gap: 0.9rem; flex-wrap: wrap; margin: 0.35rem 0 0; font-size: 0.72rem; color: var(--ink-soft, #334155); }
+.sv-meta-run { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--missing, #94a3b8); }
+.sv-row-headline { margin: 0.35rem 0 0; font-size: 0.78rem; color: var(--ink, #0f172a); }
+.sv-row-links { display: flex; gap: 1rem; margin-top: 0.45rem; }
+.sv-row-action { font-size: 0.75rem; font-weight: 600; color: var(--pct-blue, #2563eb); text-decoration: none; }
+
+/* ── Store Health's header controls, hosted in the shell ───────────────────
+ * Export Excel, Refresh Data and the run-date badge. The originals are in the
+ * embedded document with script.js bound to them; these are proxies that click
+ * them (see v2/tabs/store-health.js). The green is the legacy page's own
+ * gradient, kept so the button a reader has clicked for months looks the same
+ * after moving header. */
+
+.sh-controls { display: flex; align-items: center; gap: 0.6rem; }
+
+.sh-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font: inherit;
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 0.35rem 0.8rem;
+    border-radius: 7px;
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    background: var(--panel-bg, #fff);
+    color: var(--ink, #0f172a);
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.sh-btn-export,
+.sh-btn-refresh {
+    border: none;
+    color: #fff;
+    background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+    box-shadow: 0 1px 3px rgba(16, 185, 129, 0.25);
+}
+
+.sh-btn-export:hover:not(:disabled),
+.sh-btn-refresh:hover:not(:disabled) {
+    background: linear-gradient(135deg, #059669 0%, #047857 100%);
+}
+
+/* Refresh Data is disabled for as long as the Actions run takes -- up to twenty
+   minutes -- so the disabled state has to read as "working", not as "broken". */
+.sh-btn:disabled {
+    cursor: progress;
+    opacity: 0.65;
+    box-shadow: none;
+}
+
+/* The run-date badge, matching `.chrome-runref` beside it: the two say the same
+   KIND of thing (when these numbers are from) and should not look like two
+   different ideas. */
+.sh-badge {
+    font-size: 0.78rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    color: var(--ink, #0f172a);
+    background: var(--hover-bg, #f1f5f9);
+    border: 1px solid var(--border-subtle, #e2e8f0);
+    border-radius: 999px;
+    padding: 0.15rem 0.6rem;
+    white-space: nowrap;
+}
+
+.sh-badge[hidden] { display: none; }

@@ -21,6 +21,9 @@ const MODULES = {
     dispatch: () => import('./tabs/dispatch.js'),
     trends: () => import('./tabs/trends.js'),
     config: () => import('./tabs/config.js'),
+    // Routed but not in the tab bar (see TABS in hashstate.js): reached from the
+    // Saved allocations button on Run Allocation.
+    saved: () => import('./tabs/saved.js'),
 };
 
 export class Router {
@@ -80,7 +83,10 @@ export class Router {
     deactivate(tab) {
         const entry = this.mounted.get(tab);
         if (!entry) return;
-        if (entry.module.unmount) entry.module.unmount({ el: entry.el });
+        // The FULL context, as mount() and update() get. It used to be `{ el }` alone,
+        // which was fine while unmount only released things a tab owned outright -- but
+        // a tab that puts a control in the chrome has to be able to take it back out.
+        if (entry.module.unmount) entry.module.unmount({ ...this.context(tab), el: entry.el });
         entry.live = false;
         // Hidden, not removed: rebuilding a 140-row table to go back one tab is a
         // quarter-second of nothing for no benefit.

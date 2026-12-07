@@ -77,6 +77,23 @@ export class Chrome {
         bar.appendChild(right);
         this.runControls = right;
 
+        // A SECOND tab slot, on the right, beside the run badge. (Kanishk, 2026-12-07:
+        // "why separate headers" on Store Health, and "set it near the date badge" for
+        // Saved allocations.)
+        //
+        // `tabSlot` above sits beside the title, which is where a tab's PRIMARY control
+        // belongs -- Trends' scope selector is the thing you came to that tab to change.
+        // What goes here is the other kind: actions and status that belong with the run
+        // badge rather than with the title. Store Health's Export Excel, Refresh Data and
+        // run-date badge live here now, which is what lets the embedded page hide its own
+        // nav completely instead of showing a second header strip under this one.
+        //
+        // It is before `runRef`, and the stylesheet drops `runRef`'s own `margin-left:
+        // auto` whenever this slot is filled -- two auto margins SPLIT the free space
+        // rather than queueing, which would strand this mid-bar.
+        this.rightSlot = div('chrome-rightslot');
+        bar.appendChild(this.rightSlot);
+
         // The same run, stated rather than offered for changing.
         this.runRef = span('chrome-runref');
         bar.appendChild(this.runRef);
@@ -109,6 +126,24 @@ export class Chrome {
         if (!this.tabSlot) return;
         this.tabSlot.textContent = '';
         if (node) this.tabSlot.appendChild(node);
+    }
+
+    /**
+     * The same, for the right-hand slot beside the run badge.
+     *
+     * Re-settable with the node already in place: the slot is cleared on every tab
+     * CHANGE, and a tab whose subtree is retained is re-entered through update() rather
+     * than mount(), so update() reinstalls. Appending a node that is already the only
+     * child is a no-op in the DOM and must stay one here -- clearing and re-appending
+     * the same element would tear down nothing but would restart a CSS transition.
+     */
+    setRightControls(node) {
+        if (!this.rightSlot) return;
+        if (node && this.rightSlot.firstChild === node && this.rightSlot.childElementCount === 1) {
+            return;
+        }
+        this.rightSlot.textContent = '';
+        if (node) this.rightSlot.appendChild(node);
     }
 
     toggleMenu(force) {
@@ -153,12 +188,22 @@ export class Chrome {
         this.el.classList.toggle('is-configuring', configuring);
         if (this.runControls) this.runControls.hidden = !readsRun;
         const label = (TABS.find((t) => t.id === tab) || {}).label || 'Allocation';
-        this.title.textContent = configuring ? 'Run configuration' : label;
+        // The title is the tab's own label, always. It used to say 'Run configuration'
+        // on the config tab regardless, which now contradicts the nav button beside it.
+        this.title.textContent = label;
         // The category is a field of the form on this tab; the chrome toggle would be a
         // second control for the same value, and the two would race.
-        if (this.categoryToggle) this.categoryToggle.hidden = configuring;
-        if (this.tabSlot && this._slotTab !== tab) {
-            this.tabSlot.textContent = '';
+        //
+        // Saved Allocations hides it for the opposite reason: that page lists BOTH books
+        // on purpose ("what have we saved" is a question about the estate), so a chip
+        // claiming to narrow it would be a control with nothing to do.
+        if (this.categoryToggle) this.categoryToggle.hidden = configuring || tab === 'saved';
+        if (this._slotTab !== tab) {
+            // Cleared on the tab CHANGE, not on every render: a tab must never find
+            // another tab's controls still sitting in the bar, and must not have its own
+            // wiped out from under it four times a minute while a run is polling.
+            if (this.tabSlot) this.tabSlot.textContent = '';
+            if (this.rightSlot) this.rightSlot.textContent = '';
             this._slotTab = tab;
         }
         if (this.runRef) {
@@ -180,22 +225,22 @@ export class Chrome {
         nav.className = 'chrome-nav';
         this.navButtons = new Map();
         for (const tab of TABS) {
-            // Run Configuration sits right of a divider with a gear: it is an operator
-            // tool, not an analysis tab, and an executive should see four analysis tabs
-            // plus Store Health without it competing for attention.
-            if (tab.operator) nav.appendChild(div('chrome-nav-divider'));
+            // A hidden tab is a real route without a button: Saved Allocations is
+            // reached from Run Allocation, not from the bar. It still has to exist in
+            // TABS so the router knows it and the title bar can name it.
+            if (tab.hidden) continue;
             const btn = document.createElement('button');
             btn.type = 'button';
-            btn.className = `chrome-tab${tab.operator ? ' chrome-tab-operator' : ''}`;
+            btn.className = 'chrome-tab';
             btn.dataset.tab = tab.id;
-            btn.textContent = tab.operator ? `⚙ ${tab.label}` : tab.label;
+            btn.textContent = tab.label;
             btn.addEventListener('click', () => {
                 this.state.patch({}, { tab: tab.id });
                 if (this.menu) this.toggleMenu(false);
             });
             // An allocation takes 8-17 minutes. The dot is what makes leaving this tab
             // safe: without it the only way to know the job is alive is to stay put.
-            if (tab.operator) {
+            if (tab.runDot) {
                 this.runDot = span('chrome-run-dot');
                 this.runDot.hidden = true;
                 this.runDot.title = 'an allocation is running';
@@ -357,8 +402,13 @@ export class Chrome {
 // could not pick. Config is excluded because the run is a field of its own form;
 // Trends is a series over days; Store Health is today's estate from /api/data/*.
 function tabReadsRun(tab) {
-    return tab !== 'config' && tab !== 'trends' && tab !== 'store-health';
+    return !NO_RUN_TABS.has(tab);
 }
+
+// Config's run is a field of its own form; Trends is a series over days; Store Health is
+// today's estate from /api/data/*; Saved Allocations is a list of many runs, not a view
+// of one.
+const NO_RUN_TABS = new Set(['config', 'trends', 'store-health', 'saved']);
 
 function runLabel(r) {
     const fill = r.headline && r.headline.fill_pct !== undefined ? fmtPct(r.headline.fill_pct) : MISSING;

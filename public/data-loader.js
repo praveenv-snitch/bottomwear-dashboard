@@ -31,6 +31,21 @@
         }
         const v = document.currentScript ? new URL(document.currentScript.src).search : '';
         await loadScript('script.js' + v);
+
+        // TELL THE SHELL WE ARE ACTUALLY READY (2026-12-07).
+        //
+        // The iframe's own `load` event is NOT this moment. It fires when the document
+        // and its subresources are done, which here is before the two /api/data fetches
+        // above have returned and before script.js has even been requested -- so the
+        // category message the shell sends on load arrives at a page with no button
+        // handlers bound yet, does nothing, and the tab sits on denims while the chip
+        // says Trousers.
+        //
+        // This fires after script.js has run, which is the first instant a click on the
+        // category button means anything. The shell replays the category here.
+        if (window.parent !== window) {
+            window.parent.postMessage({ type: 'snitch:ready' }, window.location.origin);
+        }
     }
 
     boot();

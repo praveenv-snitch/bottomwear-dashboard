@@ -7,19 +7,40 @@
 // so a link pasted into Slack shows the same numbers tomorrow -- which matters because
 // retention is rolling and `latest` will have moved on.
 
-// Allocation Run, not Store Health. Store Health is first in the nav because that is
-// its place in the information hierarchy, but inside this shell it is a PLACEHOLDER
-// until P11 hosts the real page -- the working one is the legacy page at /. Defaulting
-// here would open the V2 shell on a skeleton.
-export const DEFAULT_TAB = 'run';
+// Store Health. It was the Allocation Run tab while Store Health here was a PLACEHOLDER
+// and the working page was the legacy one at / -- defaulting to a skeleton would have
+// been worse than defaulting to the wrong tab. Since 2026-12-07 the Store Health tab
+// hosts the real page and the shell IS the site, so the default is the first tab again,
+// and opening the live link lands where the nav says it should.
+export const DEFAULT_TAB = 'store-health';
 
+// TAB ORDER IS THE READING ORDER (Kanishk, 2026-12-07): what the estate looks like, how
+// it gets there, then the three views of a run that has already happened.
+//
+// Two renames came with it, because the old pair was genuinely ambiguous -- "Allocation
+// Run" and "Run Configuration" are the same three words rearranged, and nothing in either
+// name said which one DOES the allocation:
+//
+//   config -> "Run Allocation"      a verb. This is where you set one up and start it.
+//   run    -> "Allocation Results"  a noun. This is what came out of one that finished.
+//
+// The ids are untouched on purpose. They are in every saved URL, in the Worker's routes
+// and in the R2 key layout; renaming a label is a caption change, renaming an id is a
+// migration.
 export const TABS = [
     { id: 'store-health', label: 'Store Health' },
-    { id: 'run', label: 'Allocation Run' },
+    { id: 'trends', label: 'Trends' },
+    // Carries the running-allocation dot: a run takes 8-17 minutes and the dot is what
+    // makes leaving this tab safe.
+    { id: 'config', label: 'Run Allocation', runDot: true },
+    { id: 'run', label: 'Allocation Results' },
     { id: 'diagnostics', label: 'Fulfilment Diagnostics' },
     { id: 'dispatch', label: 'Warehouse Dispatch' },
-    { id: 'trends', label: 'Trends' },
-    { id: 'config', label: 'Run Configuration', operator: true },
+    // A REAL PAGE THAT IS NOT IN THE TAB BAR. It has its own route, so it is linkable,
+    // bookmarkable and the back button works -- but it is reached from the button on Run
+    // Allocation, not from the bar, because it is where you go AFTER saving rather than
+    // one of the six things you came here to look at.
+    { id: 'saved', label: 'Saved Allocations', hidden: true },
 ];
 
 const TAB_IDS = new Set(TABS.map((t) => t.id));
