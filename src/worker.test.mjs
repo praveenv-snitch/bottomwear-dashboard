@@ -10,6 +10,7 @@
 
 import worker, { validateRunRequest, validateSaveRequest, _resetRunStatusCache } from './worker.js';
 import assert from 'node:assert/strict';
+import { gzipSync } from 'node:zlib';
 
 let passed = 0, failed = 0;
 async function test(name, fn) {
@@ -26,11 +27,21 @@ function makeEnv(objects = {}, { pat = 'test-pat' } = {}) {
             async get(key) {
                 if (!(key in objects)) return null;
                 const o = objects[key];
+                // A GZIPPED OBJECT MUST BE REAL GZIP BYTES ON A REAL STREAM.
+                // It used to be the string 'gz' with a contentEncoding label, which
+                // was enough while the Worker only copied the header across -- and
+                // that is exactly why these tests passed while the live site served
+                // unreadable bytes. The Worker now inflates, so the fake has to be
+                // something an inflate can actually run on.
+                const gzipped = o.encoding === 'gzip';
+                const text = String(o.body ?? '{}');
                 return {
-                    body: o.body ?? '{}',
+                    body: gzipped
+                        ? new Response(gzipSync(Buffer.from(text))).body
+                        : text,
                     // Real R2 objects carry text(); the saved-runs routes read with it
                     // rather than streaming a body they are about to JSON.parse anyway.
-                    async text() { return String(o.body ?? '{}'); },
+                    async text() { return text; },
                     httpEtag: o.etag ?? '"etag-' + key + '"',
                     httpMetadata: o.encoding ? { contentEncoding: o.encoding } : {},
                 };
@@ -70,7 +81,11 @@ await test('an unknown dataset is still a plain-text 404', async () => {
 });
 
 await test('site requests still serve from site/ with max-age=300', async () => {
-    const env = makeEnv({ 'site/index.html': { body: '<html>' }, 'site/styles.css': { body: 'body{}' } });
+    const env = makeEnv({
+        'site/index.html': { body: '<legacy>' },
+        'site/v2/index.html': { body: '<shell>' },
+        'site/styles.css': { body: 'body{}' },
+    });
     const root = await worker.fetch(get('/'), env);
     assert.equal(root.headers.get('content-type'), 'text/html; charset=utf-8');
     assert.equal(root.headers.get('cache-control'), 'public, max-age=300');
@@ -78,15 +93,32 @@ await test('site requests still serve from site/ with max-age=300', async () => 
     assert.equal(css.headers.get('content-type'), 'text/css; charset=utf-8');
 });
 
+// THE REWRITE ITSELF, which had no test and so broke the one above silently when it
+// landed. `/` serves the SHELL and `/legacy.html` serves the old document -- both
+// rewrites, not redirects, so the status is 200 and the address bar does not move.
+await test('/ serves the v2 shell and /legacy.html serves the old page', async () => {
+    const env = makeEnv({
+        'site/index.html': { body: '<legacy>' },
+        'site/v2/index.html': { body: '<shell>' },
+    });
+    const root = await worker.fetch(get('/'), env);
+    assert.equal(root.status, 200);
+    assert.equal(await root.text(), '<shell>', '/ must serve site/v2/index.html');
+    const legacy = await worker.fetch(get('/legacy.html'), env);
+    assert.equal(legacy.status, 200);
+    assert.equal(await legacy.text(), '<legacy>', '/legacy.html must serve site/index.html');
+});
+
 // --- cache tiers -----------------------------------------------------------
 
 console.log('\ncache tiers');
 
 await test('a run payload is immutable for a year', async () => {
-    const env = makeEnv({ 'runs/jeans/R1/summary.json.gz': { body: 'gz', encoding: 'gzip' } });
+    const env = makeEnv({ 'runs/jeans/R1/summary.json.gz': { body: '{"ok":1}', encoding: 'gzip' } });
     const r = await worker.fetch(get('/api/run/jeans/R1/summary'), env);
     assert.equal(r.status, 200);
     assert.equal(r.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    assert.deepEqual(await r.json(), { ok: 1 }, 'and it must still be readable JSON');
 });
 
 await test('latest is never cached -- it is how a client finds the newest run', async () => {
@@ -115,11 +147,44 @@ await test('no content route accepts "latest" as a run id', async () => {
 
 console.log('\ngzip passthrough and conditional requests');
 
-await test('content-encoding is copied from R2 or the browser gets unreadable bytes', async () => {
-    const env = makeEnv({ 'runs/jeans/R1/stores.json.gz': { body: 'gzbytes', encoding: 'gzip' } });
+// THIS TEST USED TO ASSERT THE BUG.
+//
+// It was called "content-encoding is copied from R2 or the browser gets unreadable
+// bytes" and it checked for `content-encoding: gzip` on the response -- the textbook
+// answer, and the one that does not survive Cloudflare. The edge does its own content
+// negotiation on a Worker response and the header was stripped, so the browser got gzip
+// bytes labelled JSON and JSON.parse died on byte one. A green suite said it was fine.
+//
+// The contract is now the opposite: the WORKER inflates, and claims no encoding.
+await test('a gzipped object is INFLATED by the Worker, not passed through', async () => {
+    const env = makeEnv({ 'runs/jeans/R1/stores.json.gz': { body: '{"rows":3}', encoding: 'gzip' } });
     const r = await worker.fetch(get('/api/run/jeans/R1/stores'), env);
-    assert.equal(r.headers.get('content-encoding'), 'gzip');
-    assert.equal(r.headers.get('vary'), 'accept-encoding');
+    assert.equal(r.headers.get('content-encoding'), null,
+        'claiming gzip is the bug this replaced: the body is plain JSON from here on');
+    assert.deepEqual(await r.json(), { rows: 3 }, 'and it must parse');
+});
+
+// THE ETAG NAMES THE REPRESENTATION, NOT THE OBJECT.
+//
+// The inflate above changed the bytes a client receives while R2's own etag went on
+// describing the bytes R2 stores. Every browser holding a pre-fix gzip body revalidated,
+// matched, got a 304 and reused the broken body -- the fix deployed and the page stayed
+// broken per browser until a cache was cleared. These two tests are that regression.
+await test('an inflated response does not reuse the bare R2 etag', async () => {
+    const env = makeEnv({ 'runs/jeans/R1/stores.json.gz': { body: '{"rows":3}', encoding: 'gzip', etag: '"abc"' } });
+    const r = await worker.fetch(get('/api/run/jeans/R1/stores'), env);
+    assert.equal(r.headers.get('etag'), '"abc~inflated"');
+});
+
+await test('a cached pre-inflate etag must MISS, so the stale body is replaced', async () => {
+    const env = makeEnv({ 'runs/jeans/R1/stores.json.gz': { body: '{"rows":3}', encoding: 'gzip', etag: '"abc"' } });
+    const r = await worker.fetch(get('/api/run/jeans/R1/stores', { 'if-none-match': '"abc"' }), env);
+    assert.equal(r.status, 200, 'a 304 here would hand the browser back its gzip body');
+    assert.deepEqual(await r.json(), { rows: 3 });
+    // And the new etag DOES match itself, so the cache settles after exactly one miss.
+    const again = await worker.fetch(
+        get('/api/run/jeans/R1/stores', { 'if-none-match': '"abc~inflated"' }), env);
+    assert.equal(again.status, 304);
 });
 
 await test('a matching If-None-Match returns 304 with no body', async () => {
@@ -394,8 +459,17 @@ await test('a clean dispatch returns 202 and the token the workflow will echo', 
         assert.ok(json.client_run_token, 'the Worker mints the token: dispatch returns 204 with no run id');
         assert.equal(dispatched.inputs.client_run_token, json.client_run_token,
             'the token the caller polls with must be the one the workflow receives');
-        assert.equal(dispatched.inputs.category, 'jeans');
+        // UPPERCASE. allocation-run.yml declares `category` as a choice of
+        // [JEANS, TROUSERS] and GitHub validates a choice against its options, so
+        // lowercase is a flat 422. This test asserted 'jeans' and so asserted the bug.
+        // Worse than the 422: the workflow derives its key with
+        //   CATEGORY_KEY: inputs.category == 'JEANS' && 'jeans' || 'trousers'
+        // so a lowercase value would have run every jeans dispatch as trousers.
+        assert.equal(dispatched.inputs.category, 'JEANS');
         assert.equal(dispatched.inputs.input_mode, 'SNAPSHOT');
+        // The Worker's OWN vocabulary stays lowercase -- R2 keys, run ids and this
+        // response body -- so the client gets back what it sent.
+        assert.equal(json.category, 'jeans');
     } finally { restore(); }
 });
 

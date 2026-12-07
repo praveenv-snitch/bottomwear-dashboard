@@ -1491,9 +1491,24 @@ await test('503 says nothing was dispatched and retrying is right', () => {
     assert.match(out.message, /nothing was dispatched|try again/i);
 });
 
-await test('502 names the likely cause rather than just the number', () => {
-    // Overwhelmingly this means allocation-run.yml is not on main yet.
-    assert.match(describeOutcome(502, {}).message, /allocation-run\.yml|not on main/i);
+await test('502 reports what GitHub said instead of asserting one fixed cause', () => {
+    // It used to always blame "allocation-run.yml is not on main". That became a lie the
+    // moment the workflow landed (engine e58d967), and the real 422 went unnamed. Each
+    // GitHub status has a different fix, so each must read differently.
+    const m404 = describeOutcome(502, { status: 404 }).message;
+    const m403 = describeOutcome(502, { status: 403 }).message;
+    const m422 = describeOutcome(502, { status: 422 }).message;
+    assert.match(m404, /allocation-run\.yml|not on main/i);
+    assert.match(m403, /Actions is disabled|Actions: write/i);
+    assert.match(m422, /rejected its inputs|different set/i);
+    assert.equal(new Set([m404, m403, m422]).size, 3, 'each status must read differently');
+    for (const [gh, msg] of [[404, m404], [403, m403], [422, m422]]) {
+        assert.match(msg, new RegExp(`HTTP ${gh}`), 'the number itself must still be shown');
+    }
+    // And with nothing to go on it must not invent a cause.
+    const bare = describeOutcome(502, {}).message;
+    assert.match(bare, /GitHub refused the dispatch/i);
+    assert.ok(!/allocation-run\.yml/i.test(bare), 'must not name a cause it was not told');
 });
 
 await test('an unknown status still produces a readable failure', () => {
