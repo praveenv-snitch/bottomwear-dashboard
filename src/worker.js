@@ -105,7 +105,30 @@ export default {
 function r2Response(object, { contentType = 'application/json; charset=utf-8', cacheControl, request }) {
     const headers = new Headers({ 'content-type': contentType, 'cache-control': cacheControl });
     const encoding = object.httpMetadata && object.httpMetadata.contentEncoding;
-    if (encoding) {
+
+    // THE WORKER INFLATES; IT DOES NOT PASS THE GZIP THROUGH (fixed 2026-12-07, the day
+    // this first ran against the real edge).
+    //
+    // It used to set `content-encoding: gzip` and hand back the stored bytes. That is the
+    // textbook answer and it does not survive Cloudflare: the edge does its own content
+    // negotiation and compression on a Worker response, and what reached the browser was
+    // gzip bytes WITHOUT the header. JSON.parse then died on byte one --
+    // `Unexpected token ''` followed by a line of mojibake, which reads like corrupt data
+    // and is actually a transport problem.
+    //
+    // Nothing caught it earlier because dev/serve.py gunzips on the way out (see
+    // read_json_file), so every local test served plain JSON. The one path that mattered
+    // was the one path nothing exercised until the site was live.
+    //
+    // Inflating here costs a little CPU on payloads of a few hundred KB and nothing else:
+    // R2 still stores them gzipped, and the edge still compresses the response on the
+    // wire, so the bytes crossing the network are the same size as before.
+    let body = object.body;
+    if (encoding && encoding.toLowerCase() === 'gzip') {
+        body = object.body.pipeThrough(new DecompressionStream('gzip'));
+        // deliberately NO content-encoding header: the body is plain JSON from here on,
+        // and claiming otherwise is the bug this replaced.
+    } else if (encoding) {
         headers.set('content-encoding', encoding);
         headers.set('vary', 'accept-encoding');
     }
@@ -117,7 +140,7 @@ function r2Response(object, { contentType = 'application/json; charset=utf-8', c
             return new Response(null, { status: 304, headers });
         }
     }
-    return new Response(object.body, { headers });
+    return new Response(body, { headers });
 }
 
 async function serveKey(env, key, options) {
