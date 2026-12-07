@@ -503,6 +503,22 @@ const RUN_CONFIG_KEYS = new Set([
     // FRESH gets the allowlist and RPL its own `rpl.excluded_windows` -- so it is
     // allowed here for a hand-crafted dispatch and nothing more.
     'included_windows', 'excluded_windows', 'enable_prepack_swap',
+    // The prepack pass's own parameters, added to RunConfig the same day as the switch
+    // that turns it on -- but NOT to this list, so the engine grew five settings the
+    // dispatch layer silently refused. `enable_prepack_swap: true` with any of them set
+    // came back as "unknown config key", which names the symptom and not the cause.
+    // This is the second time this exact drift has happened (exclude_sale_stock,
+    // 2026-10-08); test_run_dispatch.WorkerContractTests exists because of the first.
+    //
+    // CAUTION, and it is not fixed by this line: `prepack_used_codes` and
+    // `prepack_code_last_used` ARE the no-reuse register, and the engine reads them only
+    // from the caller -- `prepack_used_files.txt` is read by run_prepack_swap.py on the
+    // operator's machine and by nothing in CI. So a dispatched run that enables the swap
+    // without passing them runs with an EMPTY register and can hand out a prepack code
+    // that is already on a dispatched workbook. Allowing the keys is what makes passing
+    // them possible at all; making CI actually pass them is still outstanding.
+    'prepack_cap', 'prepack_facilities', 'prepack_used_codes',
+    'prepack_code_last_used', 'prepack_reuse_hours',
 ]);
 // `bottomwear_v2_engine.APPROVED_WINDOW_KEYS`. The engine raises a ValueError on an
 // unknown key, which would otherwise surface minutes into a run; and on a selection that
