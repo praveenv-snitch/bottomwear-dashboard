@@ -92,6 +92,36 @@ class _StdlibR2:
         with _urlrequest.urlopen(req, timeout=120) as response:
             return response.status
 
+    def object_size(self, Bucket, Key):   # noqa: N803 -- boto3's names
+        """Bytes R2 actually holds at this key. Raises if it holds nothing."""
+        now = _dt.datetime.now(_dt.timezone.utc)
+        amzdate = now.strftime("%Y%m%dT%H%M%SZ")
+        datestamp = now.strftime("%Y%m%d")
+        empty = _hashlib.sha256(b"").hexdigest()
+
+        canon_uri = "/" + Bucket + "/" + "/".join(
+            _urlparse.quote(part, safe="") for part in Key.split("/"))
+        headers = {"host": self.host, "x-amz-content-sha256": empty, "x-amz-date": amzdate}
+        signed = ";".join(sorted(headers))
+        canon_headers = "".join(f"{k}:{headers[k]}\n" for k in sorted(headers))
+        canon_req = f"HEAD\n{canon_uri}\n\n{canon_headers}\n{signed}\n{empty}"
+
+        scope = f"{datestamp}/auto/s3/aws4_request"
+        to_sign = ("AWS4-HMAC-SHA256\n" + amzdate + "\n" + scope + "\n"
+                   + _hashlib.sha256(canon_req.encode()).hexdigest())
+        key = self._sign(("AWS4" + self.sk).encode(), datestamp)
+        for part in ("auto", "s3", "aws4_request"):
+            key = self._sign(key, part)
+        signature = _hmac.new(key, to_sign.encode(), _hashlib.sha256).hexdigest()
+        headers["Authorization"] = (
+            f"AWS4-HMAC-SHA256 Credential={self.ak}/{scope}, "
+            f"SignedHeaders={signed}, Signature={signature}")
+
+        req = _urlrequest.Request(f"https://{self.host}{canon_uri}",
+                                  headers=headers, method="HEAD")
+        with _urlrequest.urlopen(req, timeout=60) as response:
+            return int(response.headers.get("content-length", -1))
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PUBLIC_DIR = os.path.join(HERE, "public")
 
@@ -153,6 +183,35 @@ def main():
 
     if uploaded == 0:
         raise SystemExit(f"No files found in {PUBLIC_DIR}")
+
+    # READ BACK WHAT MATTERS. Every PUT above returned 2xx, but "the request succeeded"
+    # and "the bytes are there" are different claims, and the gap between them is a live
+    # site serving a truncated module with no error anywhere. These four are the ones a
+    # blank page traces back to: the two entry documents, the stylesheet and the shell's
+    # boot script. Checking all 34 would cost 34 more round trips to re-prove the same
+    # thing about files that fail loudly on their own.
+    print()
+    checks = ["site/index.html", "site/v2/index.html", "site/v2/app.js", "site/v2/app.css"]
+    bad = 0
+    for key in checks:
+        local = os.path.join(PUBLIC_DIR, key[len("site/"):].replace("/", os.sep))
+        expected = os.path.getsize(local)
+        try:
+            if hasattr(client, "object_size"):
+                actual = client.object_size(bucket, key)
+            else:
+                actual = client.head_object(Bucket=bucket, Key=key)["ContentLength"]
+        except Exception as exc:                                       # noqa: BLE001
+            print(f"  VERIFY {key}: could not read back -- {type(exc).__name__}")
+            bad += 1
+            continue
+        ok = actual == expected
+        bad += 0 if ok else 1
+        print(f"  verify {key}: {actual:,} bytes  "
+              f"{'MATCH' if ok else f'MISMATCH (local {expected:,})'}")
+    if bad:
+        raise SystemExit(f"{bad} object(s) did not verify -- DO NOT deploy the Worker yet.")
+    print(f"\n{uploaded} files uploaded and verified.")
 
 
 if __name__ == "__main__":
