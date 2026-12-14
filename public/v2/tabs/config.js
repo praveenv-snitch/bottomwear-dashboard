@@ -32,7 +32,7 @@ import { PHASES, Runner, buildDispatchBody, phaseIndex, recallToken, windowSelec
 import { dedupe, parsePasted, pasteList, resolveNet, searchMultiSelect, segmented }
     from '../components/pickers.js';
 import {
-    EXPORT_FILES, allocationCsv, blockActive, blockText, buildSaveBody, csvFilename, downloadExport,
+    EXPORT_FILES, SO_FILE, allocationCsv, blockActive, blockText, buildSaveBody, csvFilename, downloadExport,
     downloadText, lookupSavedRun, releaseSavedRun, saveRun,
 } from '../components/savedruns.js';
 
@@ -1183,6 +1183,11 @@ function saveOutputRow(cat, runId, blocked, ctx) {
     saveBtn.type = 'button';
     saveBtn.title = 'Add to Saved allocations and hold this run\u2019s stock until 10:00 IST tomorrow.';
 
+    // Beside Save output, as asked: the SO file is the order itself.
+    const soBtn = el('button', 'cfg-run', SO_FILE.label);
+    soBtn.type = 'button';
+    soBtn.title = SO_FILE.title;
+
     const releaseBtn = el('button', 'cfg-run', 'Release stock');
     releaseBtn.type = 'button';
     releaseBtn.title = 'Give the held units back so the next run can allocate them.';
@@ -1241,6 +1246,14 @@ function saveOutputRow(cat, runId, blocked, ctx) {
         say(result.message, result.ok ? 'ok' : 'warn');
     });
 
+    soBtn.addEventListener('click', async () => {
+        soBtn.disabled = true;
+        say('Downloading…');
+        const result = await downloadExport(cat, runId, SO_FILE.file);
+        say(result.message, result.ok ? 'ok' : 'warn');
+        soBtn.disabled = false;
+    });
+
     for (const spec of EXPORT_FILES) {
         const btn = el('button', 'cfg-run', spec.label);
         btn.type = 'button';
@@ -1251,6 +1264,8 @@ function saveOutputRow(cat, runId, blocked, ctx) {
             let result = await downloadExport(cat, runId, spec.file);
             // A fresh run from before 14 Dec has no uploaded files, but its options
             // payload is still in R2: build the allocation CSV from that instead.
+            // RPL runs never publish an options payload, so never try it for them: that
+            // was the "payload options unavailable ... (HTTP 404)" error.
             if (!result.ok && result.missing && spec.file === 'allocation_detailed.csv'
                 && !String(runId).startsWith('RPL-') && ctx && ctx.store) {
                 try {
@@ -1272,7 +1287,7 @@ function saveOutputRow(cat, runId, blocked, ctx) {
     const toList = el('a', 'cfg-saved-link cfg-saved-inline', 'Saved allocations →');
     toList.href = '#/saved';
 
-    row.append(saveBtn, releaseBtn, toList);
+    row.append(saveBtn, soBtn, releaseBtn, toList);
     box.append(row, files, status);
     return box;
 }
