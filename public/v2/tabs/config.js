@@ -94,6 +94,7 @@ function defaultScope() {
 
 let runner = null;
 let runState = { active: false, phase: null, outcome: null };
+let latestRerender = () => {};
 //: The index record and governed rules for the selected run, kept so the dispatch
 //: section and the confirm dialog can re-render without re-fetching.
 let currentRecord = null;
@@ -227,6 +228,12 @@ function readStoreDims(frame) {
 }
 
 export async function update({ el: root, store, params, state, chrome }) {
+    // The router calls mount() ONCE and keeps the subtree; unmount() nulls `host` on every
+    // tab exit, and re-entry only calls update(). Without this line, after one visit to
+    // another tab (Save output -> "Saved allocations"), every later poll found host null
+    // and the run panel never redrew: the next run looked frozen and its Save/Download
+    // still pointed at the previous run.
+    host = root;
     // The chrome clears its slots on every tab change, so the link is reinstated on
     // re-entry or it is gone the second time anyone opens this tab. Before the early
     // returns below, because the empty state is exactly when it is wanted most.
@@ -280,6 +287,7 @@ export async function update({ el: root, store, params, state, chrome }) {
 
     renderZones(root, config, rules, dimensions, rerender, state, cat, store);
     renderSummary(root, rules, previous);
+    latestRerender = rerender;
     renderDispatch(root, rerender);
 
     // Re-attach to a run still going after a tab switch or a reload. Without this the
@@ -1010,17 +1018,19 @@ function fmtDiff(value, isFilter) {
 /* ── dispatch ─────────────────────────────────────────────────────────────── */
 
 function ensureRunner(rerender) {
+    // The newest rerender, not the one from the first run: that closure holds the run and
+    // category the tab was showing back then.
+    latestRerender = rerender;
     if (runner) return runner;
     runner = new Runner({
         onUpdate: (state) => {
             runState = state;
             // Re-render only the two things a poll can change, not the whole tab: a
             // full re-render every 4 s would blow away a half-typed value in the builder.
-            if (host) {
-                renderDispatch(host, rerender);
-                // The nav dot lives in the chrome, which owns its own repaint.
-                document.dispatchEvent(new CustomEvent('v2:runstate', { detail: state }));
-            }
+            if (host) renderDispatch(host, latestRerender);
+            // Always, even off-tab: the nav dot and app.js (which picks up the finished
+            // run) listen for it.
+            document.dispatchEvent(new CustomEvent('v2:runstate', { detail: state }));
         },
     });
     return runner;
@@ -1102,6 +1112,15 @@ function renderOutputs(section, state, ctx = null) {
     //     plainly so it is not mistaken for the run the form will fire.
     const justRan = Boolean(state.runId) && state.phase === 'done';
     const record = ctx && ctx.record;
+    if (state.active) {
+        // A run is in progress. Offering the last published run's buttons here is how a
+        // Save or Download "for the new run" silently produced the old one.
+        const wait = el('div', 'cfg-outputs');
+        wait.appendChild(el('h4', 'cfg-sub', 'Run output'));
+        wait.appendChild(el('p', 'cfg-help', 'Save and download appear here when this run finishes.'));
+        section.appendChild(wait);
+        return;
+    }
     const runId = justRan ? state.runId : (record && record.run_id);
     if (!runId) return;
     const cat = justRan ? (state.category || 'jeans') : (record && record.category) || 'jeans';
