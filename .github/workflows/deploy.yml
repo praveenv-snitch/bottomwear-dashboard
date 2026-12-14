@@ -1,23 +1,32 @@
-name: Deploy dashboard (Cloudflare Worker)
+name: Deploy dashboard (site files to R2)
 
+# The site (public/, including public/v2/) is served by the Worker straight from R2 under
+# "site/". This uploads it with the R2 access keys -- the same ones refresh-data.yml uses.
+#
+# It does NOT deploy the Worker. There is no Cloudflare API token any more (the wrangler
+# step failed with "Invalid access token" on every run). After a change to src/worker.js,
+# paste it into Cloudflare -> Workers -> bottomwear-dashboard -> Edit code -> Deploy.
+
+# MANUAL ONLY, and run it from the branch that has the COMPLETE site (rehaul-part2 for
+# v2): Actions -> this workflow -> Run workflow -> pick the branch. It uploads that
+# branch's public/ over the live site, so running it from a branch with an older or
+# partial public/ would put those older files live.
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 jobs:
-  deploy:
+  upload-site:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Deploy Worker (static site + R2/data API + refresh trigger)
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          # Pushes GITHUB_PAT to the deployed Worker as a runtime secret (wrangler secret put)
-          # before deploying -- safe to repeat on every push, it just overwrites the same value.
-          secrets: |
-            GITHUB_PAT
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -q boto3
+      - name: Upload public/ to R2 (site/ prefix)
         env:
-          GITHUB_PAT: ${{ secrets.WORKER_GITHUB_PAT }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: python r2_upload_site.py
