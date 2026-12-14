@@ -23,7 +23,7 @@
 
 import { fmtInt, fmtTimestamp, categoryLabel, MISSING } from '../format.js';
 import {
-    EXPORT_FILES, blockActive, blockText, deleteSavedRun, downloadExport, releaseSavedRun,
+    EXPORT_FILES, SO_FILE, blockActive, blockText, deleteSavedRun, downloadExport, releaseSavedRun,
 } from '../components/savedruns.js';
 
 let host = null;
@@ -130,7 +130,7 @@ function rowNode(row) {
     const status = el('p', 'sv-row-status');
     const actions = el('div', 'sv-row-links sv-row-buttons');
     const say = (text, ok) => { status.textContent = text; status.className = `sv-row-status${ok ? '' : ' is-warn'}`; };
-    for (const spec of EXPORT_FILES) {
+    for (const spec of [SO_FILE, ...EXPORT_FILES]) {
         const btn = el('button', 'sv-row-btn', spec.file === 'allocation_detailed.csv' ? 'Download CSV' : spec.label);
         btn.type = 'button';
         btn.title = spec.title;
