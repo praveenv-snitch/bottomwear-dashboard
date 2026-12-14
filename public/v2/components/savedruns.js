@@ -233,6 +233,10 @@ export function downloadText(filename, text, doc = null) {
 // "stay on the runner". Runs from before 14 Dec have none, and say so.
 
 /** The downloadable files, in the order the buttons appear. */
+/** The Unicommerce sale-order upload (engine so_codes.py): SKU x qty x facility, new SO codes. */
+export const SO_FILE = { file: 'so_order.csv', label: 'Download SO',
+    title: 'Unicommerce sale-order file: one line per store x SKU x facility, with new SO codes not already in B2B.' };
+
 export const EXPORT_FILES = [
     { file: 'allocation_detailed.csv', label: 'Detailed allocation CSV',
       title: 'One row per store x option: store, zone, fit, colour, pass, window, depth, units per size, facilities.' },
@@ -257,7 +261,9 @@ export async function downloadExport(category, runId, file, fetchImpl = null) {
     }
     if (response.status === 404) {
         return { ok: false, missing: true,
-                 message: 'This run has no uploaded files (runs before 14 Dec 2026 were not exported).' };
+                 message: file === SO_FILE.file
+                     ? 'This run has no SO file. SO files are built by runs from 14 Dec 2026 on; re-run to get one.'
+                     : 'This run has no uploaded files (runs before 14 Dec 2026 were not exported).' };
     }
     if (!response.ok) return { ok: false, message: `Download failed (HTTP ${response.status}).` };
     const text = await response.text();
