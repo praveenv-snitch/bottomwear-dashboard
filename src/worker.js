@@ -99,7 +99,122 @@ export default {
         }
         return handleSiteRequest(url, env);
     },
+
+    // Retention (2026-12-15). Add a Cron Trigger in the dashboard (Worker -> Settings ->
+    // Triggers -> Cron Triggers), e.g. "17 * * * *" = hourly. Each tick does a bounded
+    // amount of work, so a big backlog drains over a few hours instead of hitting limits.
+    async scheduled(event, env, ctx) {
+        ctx.waitUntil(runRetention(env, Date.now()).then((r) => console.log(JSON.stringify(r))));
+    },
 };
+
+// ---------------------------------------------------------------- retention
+//
+//   runs/{cat}/{run_id}/...   NOT saved: deleted 3 days after its newest object.
+//                             SAVED: deleted (with its saved record and hold) 30 days
+//                             after saved_at.
+//   snapshots/...             deleted outright -- the engine no longer writes them.
+// The runs that runs/{cat}/latest.json and latest_any.json point to are never deleted.
+
+export const UNSAVED_TTL_DAYS = 3;
+export const SAVED_TTL_DAYS = 30;
+const DAY_MS = 86_400_000;
+const RETENTION_DELETE_BUDGET = 3000;      // keys deleted per tick
+const RETENTION_OP_BUDGET = 40;            // R2 list/delete calls per tick
+
+/** Pure: which runs to delete. `runs` = [{category, run_id, newest_ms}], `saved` = index rows. */
+export function retentionPlan({ runs, saved, latest, now }) {
+    const savedMap = new Map((saved || []).map((r) => [`${r.category}/${r.run_id}`, r]));
+    const out = { unsaved: [], expiredSaved: [] };
+    for (const run of runs) {
+        if (latest && latest[run.category] === run.run_id) continue;
+        if (savedMap.has(`${run.category}/${run.run_id}`)) continue;
+        if (now - run.newest_ms > UNSAVED_TTL_DAYS * DAY_MS) out.unsaved.push(run);
+    }
+    for (const row of saved || []) {
+        const at = Date.parse(row.saved_at || '');
+        if (Number.isFinite(at) && now - at > SAVED_TTL_DAYS * DAY_MS) out.expiredSaved.push(row);
+    }
+    return out;
+}
+
+async function runRetention(env, now) {
+    const bucket = env.DASHBOARD_DATA;
+    let ops = 0;
+    let deleted = 0;
+    const report = { snapshots: 0, unsaved_runs: [], expired_saved: [], stopped_early: false };
+    const budgetLeft = () => ops < RETENTION_OP_BUDGET && deleted < RETENTION_DELETE_BUDGET;
+
+    async function deletePrefix(prefix) {
+        let cursor;
+        do {
+            if (!budgetLeft()) { report.stopped_early = true; return false; }
+            ops += 1;
+            const page = await bucket.list({ prefix, cursor, limit: 1000 });
+            const keys = (page.objects || []).map((o) => o.key);
+            if (keys.length) {
+                ops += 1;
+                await bucket.delete(keys);
+                deleted += keys.length;
+            }
+            cursor = page.truncated ? page.cursor : undefined;
+        } while (cursor);
+        return true;
+    }
+
+    const before = deleted;
+    await deletePrefix('snapshots/');
+    report.snapshots = deleted - before;
+
+    const savedIndex = (await readJson(env, SAVED_INDEX_KEY)) || { saved: [] };
+    ops += 1;
+    for (const category of ['jeans', 'trousers']) {
+        if (!budgetLeft()) break;
+        const latestPtr = await readJson(env, `runs/${category}/latest.json`);
+        const anyPtr = await readJson(env, `runs/${category}/latest_any.json`);
+        const latest = { [category]: latestPtr && latestPtr.run_id };
+        const keepAny = anyPtr && anyPtr.run_id;
+        ops += 1;
+        const top = await bucket.list({ prefix: `runs/${category}/`, delimiter: '/', limit: 1000 });
+        const runs = [];
+        for (const pfx of top.delimitedPrefixes || []) {
+            const runId = pfx.slice(`runs/${category}/`.length, -1);
+            if (RESERVED_RUN_IDS.has(runId) || runId === keepAny || !budgetLeft()) continue;
+            ops += 1;
+            const page = await bucket.list({ prefix: pfx, limit: 1000 });
+            const newest = Math.max(0, ...(page.objects || []).map((o) => new Date(o.uploaded).getTime()));
+            runs.push({ category, run_id: runId, newest_ms: newest || now });
+        }
+        const plan = retentionPlan({
+            runs, saved: (savedIndex.saved || []).filter((r) => r.category === category), latest, now });
+        const gone = new Set();
+        for (const run of plan.unsaved) {
+            if (await deletePrefix(`runs/${category}/${run.run_id}/`)) {
+                report.unsaved_runs.push(`${category}/${run.run_id}`);
+                gone.add(run.run_id);
+            }
+        }
+        for (const row of plan.expiredSaved) {
+            if (latest[category] === row.run_id) continue;
+            if (!(await deletePrefix(`runs/${category}/${row.run_id}/`))) break;
+            await bucket.delete([savedRunKey(category, row.run_id), blockKey(category, row.run_id)]);
+            ops += 1;
+            await updateIndexRow(env, category, row.run_id, null);
+            report.expired_saved.push(`${category}/${row.run_id}`);
+            gone.add(row.run_id);
+        }
+        if (gone.size) {
+            const idx = await readJson(env, `runs/${category}/index.json`);
+            if (idx && Array.isArray(idx.runs)) {
+                idx.runs = idx.runs.filter((r) => !gone.has(r.run_id));
+                await bucket.put(`runs/${category}/index.json`, JSON.stringify(idx),
+                    { httpMetadata: { contentType: 'application/json' } });
+            }
+        }
+    }
+    report.deleted_keys = deleted;
+    return report;
+}
 
 // ---------------------------------------------------------------- R2 helpers
 
@@ -400,6 +515,9 @@ export function validateSaveRequest(body) {
     if (body && body.note !== undefined && String(body.note).length > 500) {
         errors.push('note must be 500 characters or fewer');
     }
+    if (body && body.hold !== undefined && typeof body.hold !== 'boolean') {
+        errors.push('hold must be a boolean');
+    }
     return errors;
 }
 
@@ -480,7 +598,8 @@ async function handleSaveRun(match, url, env, request) {
     // active block from the next run's sources, until 10:00 IST the next day -- by then
     // the morning Unicommerce pull has caught up with the dispatch. Release removes it.
     const blockSrc = await readJson(env, `runs/${category}/${runId}/block.json`);
-    if (blockSrc && Array.isArray(blockSrc.lines) && blockSrc.lines.length) {
+    // ON by default; `hold: false` saves without holding (2026-12-15).
+    if (body.hold !== false && blockSrc && Array.isArray(blockSrc.lines) && blockSrc.lines.length) {
         const expiresAt = blockExpiry(new Date());
         await env.DASHBOARD_DATA.put(blockKey(category, runId), JSON.stringify({
             ...blockSrc, run_id: runId, category, saved_at: savedAt, expires_at: expiresAt,
@@ -618,6 +737,8 @@ const RUN_CONFIG_KEYS = new Set([
     // Added to RunConfig 2026-12-14. Default false: own-zone warehouse only. True: own
     // zone first, then the other zone. Read by both FRESH and RPL.
     'allow_cross_zone',
+    // 2026-12-15: under-15 store x facility orders are topped up (TOPUP) or dropped (REMOVE).
+    'facility_minimum_mode',
 ]);
 // `bottomwear_v2_engine.APPROVED_WINDOW_KEYS`. The engine raises a ValueError on an
 // unknown key, which would otherwise surface minutes into a run; and on a selection that
@@ -675,6 +796,10 @@ export function validateRunRequest(body) {
     const config = body.config || {};
     for (const key of Object.keys(config)) {
         if (!RUN_CONFIG_KEYS.has(key)) errors.push(`unknown config key: ${key}`);
+    }
+    if ('facility_minimum_mode' in config
+        && !['TOPUP', 'REMOVE'].includes(String(config.facility_minimum_mode).toUpperCase())) {
+        errors.push('facility_minimum_mode must be TOPUP or REMOVE');
     }
 
     const allocationType = String(body.allocation_type || 'FRESH').toUpperCase();
