@@ -125,7 +125,7 @@ export function csvFilename(category, runId) {
  * `headline` is denormalised on purpose -- a saved-orders list that has to fetch every
  * run's summary to show its size is a list nobody opens.
  */
-export function buildSaveBody({ category, runId, record = null, label = '', note = '' }) {
+export function buildSaveBody({ category, runId, record = null, label = '', note = '', hold = true }) {
     const headline = (record && record.headline) || null;
     return {
         category,
@@ -140,6 +140,7 @@ export function buildSaveBody({ category, runId, record = null, label = '', note
         } : null,
         run_status: (record && record.run_status) || null,
         as_of_ts: (record && record.as_of_ts) || null,
+        hold: hold !== false,
     };
 }
 
@@ -236,6 +237,97 @@ export function downloadText(filename, text, doc = null) {
 /** The Unicommerce sale-order upload (engine so_codes.py): SKU x qty x facility, new SO codes. */
 export const SO_FILE = { file: 'so_order.csv', label: 'Download SO',
     title: 'Unicommerce sale-order file: one line per store x SKU x facility, with new SO codes not already in B2B.' };
+
+/** so_order.csv + PASS + CANDIDATE_CLASS (export_run_files.py, 2026-12-15). Filter source only. */
+export const SO_TAGGED_FILE = 'so_tagged.csv';
+export const SO_TAG_COLUMNS = ['PASS', 'CANDIDATE_CLASS'];
+export const SO_MIN_QTY = 15;
+
+/** What each pass means, for the filter's legend and tooltips. */
+export const PASS_LEGEND = {
+    LOOP1_SAME: 'Fresh, loop 1: own-zone warehouse, full curve',
+    LOOP1_CROSS: 'Fresh, loop 1: other-zone warehouse',
+    LOOP2_GLOBAL: 'Fresh, loop 2: any warehouse',
+    DEPTH_FALLBACK_GLOBAL: 'Fresh: filled at one step lower depth',
+    RPL_SAME_FULL: 'RPL: own-zone, full need',
+    RPL_CROSS_FULL: 'RPL: other-zone, full need',
+    RPL_POOLED: 'RPL: pooled across warehouses',
+    RPL_FALLBACK_1: 'RPL: first fallback (reduced need)',
+    RPL_FALLBACK_2: 'RPL: second fallback (reduced need)',
+    PREPACK: 'Prepack code (S1 M2 L2 XL1 pack)',
+};
+
+/** RFC 4180 CSV -> array of rows (arrays of strings). Handles quotes, commas, CRLF, BOM. */
+export function parseCsv(text) {
+    const src = String(text || '').replace(/^\uFEFF/, '');
+    const rows = [];
+    let row = [], cell = '', quoted = false;
+    for (let i = 0; i < src.length; i++) {
+        const ch = src[i];
+        if (quoted) {
+            if (ch === '"') {
+                if (src[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
+            } else cell += ch;
+        } else if (ch === '"') quoted = true;
+        else if (ch === ',') { row.push(cell); cell = ''; }
+        else if (ch === '\n' || ch === '\r') {
+            if (ch === '\r' && src[i + 1] === '\n') i++;
+            row.push(cell); rows.push(row); row = []; cell = '';
+        } else cell += ch;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter((r) => r.length > 1 || r[0] !== '');
+}
+
+/** Distinct PASS and CANDIDATE_CLASS values with line and unit counts. */
+export function soTagSummary(rows) {
+    const [head, ...body] = rows;
+    const pi = head.indexOf('PASS'), ci = head.indexOf('CANDIDATE_CLASS'), qi = head.indexOf('Quantity');
+    const tally = (idx) => {
+        const m = new Map();
+        for (const r of body) {
+            const k = r[idx] || 'UNKNOWN';
+            const t = m.get(k) || { value: k, lines: 0, units: 0 };
+            t.lines += 1; t.units += Number(r[qi]) || 0;
+            m.set(k, t);
+        }
+        return [...m.values()].sort((a, b) => b.units - a.units);
+    };
+    return { passes: pi < 0 ? [] : tally(pi), classes: ci < 0 ? [] : tally(ci) };
+}
+
+/**
+ * Keep only lines whose PASS and CANDIDATE_CLASS are selected; renumber
+ * "Sale Order Item Code*" (SO + 1..n) so it stays continuous within each SO; drop SOs
+ * now under 15 units (the same rule as the engine); strip the tag columns.
+ */
+export function filterSo(rows, { passes = null, classes = null } = {}) {
+    const [head, ...body] = rows;
+    const pi = head.indexOf('PASS'), ci = head.indexOf('CANDIDATE_CLASS');
+    const so = head.indexOf('Sales Order Code*'), item = head.indexOf('Sale Order Item Code*');
+    const qi = head.indexOf('Quantity');
+    const keepP = passes ? new Set(passes) : null, keepC = classes ? new Set(classes) : null;
+    let kept = body.filter((r) => (!keepP || keepP.has(r[pi] || 'UNKNOWN'))
+                               && (!keepC || keepC.has(r[ci] || 'UNKNOWN')));
+    const totals = new Map();
+    for (const r of kept) totals.set(r[so], (totals.get(r[so]) || 0) + (Number(r[qi]) || 0));
+    const small = new Set([...totals].filter(([, q]) => q < SO_MIN_QTY).map(([k]) => k));
+    const droppedUnits = [...small].reduce((n, k) => n + totals.get(k), 0);
+    kept = kept.filter((r) => !small.has(r[so]));
+    const seq = new Map();
+    const out = kept.map((r) => {
+        const n = (seq.get(r[so]) || 0) + 1;
+        seq.set(r[so], n);
+        const copy = r.slice();
+        if (item >= 0) copy[item] = `${r[so]}${n}`;
+        return copy;
+    });
+    const drop = new Set(SO_TAG_COLUMNS.map((c) => head.indexOf(c)).filter((i) => i >= 0));
+    const strip = (r) => r.filter((_, i) => !drop.has(i));
+    const csv = [strip(head), ...out.map(strip)].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+    return { csv, lines: out.length, units: out.reduce((n, r) => n + (Number(r[qi]) || 0), 0),
+             orders: seq.size, droppedOrders: small.size, droppedUnits };
+}
 
 export const EXPORT_FILES = [
     { file: 'allocation_detailed.csv', label: 'Detailed allocation CSV',
