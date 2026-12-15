@@ -106,6 +106,13 @@ export function buildDispatchBody({ category, snapshotHash, inputMode = 'SNAPSHO
     // so a default run's CONFIG_JSON carries no key for it.
     if (settings.allow_cross_zone === true) config.allow_cross_zone = true;
 
+    // Under-15 store x facility orders: TOPUP (engine default, +1 per size line from live
+    // stock) or REMOVE (drop the order). Sent only when REMOVE, so a default run's
+    // CONFIG_JSON is unchanged.
+    if (String(settings.facility_minimum_mode || '').toUpperCase() === 'REMOVE') {
+        config.facility_minimum_mode = 'REMOVE';
+    }
+
     // The facility minimum, FRESH only -- RPL carries its own in the `rpl` block.
     //
     // Sent ONLY when switched off, as an explicit 0. Ticked is the default, and the
