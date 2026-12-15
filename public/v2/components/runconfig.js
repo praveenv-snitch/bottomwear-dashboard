@@ -176,6 +176,19 @@ export const RUN_SETTINGS = [
         rpl: true,
     },
     {
+        // RunConfig.facility_minimum_mode, 2026-12-15. Both engines. TOPUP adds at most
+        // +1 unit per size line from live stock (never piles onto one size); an order that
+        // still cannot reach 15 is trimmed. REMOVE drops every under-15 order outright.
+        key: 'facility_minimum_mode', engines: ['FRESH', 'RPL'], label: 'If order < 15',
+        type: 'select', fallback: 'TOPUP',
+        options: [{ value: 'TOPUP', label: 'Top up' }, { value: 'REMOVE', label: 'Remove' }],
+        disabledWhen: (s) => s.facility_minimum_fresh === false || s.facility_minimum === false,
+        dimReason: 'needs Min 15',
+        help: 'A store x facility order under 15 units. Top up: +1 per size from live stock, '
+            + 'max one extra unit per size; trimmed if 15 still cannot be reached. '
+            + 'Remove: the order is dropped.',
+    },
+    {
         key: 'max_held', label: 'Max held', type: 'text', fallback: String(RPL_MAX_HELD_DEFAULT),
         engines: ['RPL'], placeholder: String(RPL_MAX_HELD_DEFAULT),
         help: 'Upper bar on INVENTORY + JIT_QTY. A store already holding more than this '
@@ -293,7 +306,7 @@ const SETTING_KEYS = [
     'delivery_filter_enabled', 'enable_colour_guardrail', 'enable_depth_fallback',
     'run_day',
     // No longer offered as controls, still compared:
-    'priority_method', 'exclude_sale_stock', 'allow_cross_zone',
+    'priority_method', 'exclude_sale_stock', 'allow_cross_zone', 'facility_minimum_mode',
 ];
 
 /** Pre-flight diff: what this config changes against the comparison run's. */
