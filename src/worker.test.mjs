@@ -8,7 +8,7 @@
 // What it cannot cover: that R2 actually holds the keys, and that Cloudflare accepts the
 // paste. Both are checked after deploy.
 
-import worker, { validateRunRequest, validateSaveRequest, _resetRunStatusCache } from './worker.js';
+import worker, { validateRunRequest, validateSaveRequest, _resetRunStatusCache, retentionPlan } from './worker.js';
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 
@@ -822,6 +822,29 @@ await test('latest-any is served no-store', async () => {
     const r = await worker.fetch(get('/api/runs/jeans/latest-any'), env);
     assert.equal(r.status, 200);
     assert.equal(r.headers.get('cache-control'), 'no-store');
+});
+
+await test('facility_minimum_mode accepts TOPUP/REMOVE only', async () => {
+    const ok = validateRunRequest({ category: 'jeans', input_mode: 'SNOWFLAKE', config: { facility_minimum_mode: 'REMOVE' } });
+    assert.deepEqual(ok.errors, []);
+    const bad = validateRunRequest({ category: 'jeans', input_mode: 'SNOWFLAKE', config: { facility_minimum_mode: 'DROP' } });
+    assert.ok(bad.errors.some((e) => e.includes('facility_minimum_mode')));
+});
+
+await test('retention: unsaved > 3 days goes, saved stays 30 days, latest never goes', async () => {
+    const now = Date.parse('2026-12-15T00:00:00Z');
+    const day = 86_400_000;
+    const runs = [
+        { category: 'jeans', run_id: 'OLD', newest_ms: now - 4 * day },
+        { category: 'jeans', run_id: 'NEW', newest_ms: now - 1 * day },
+        { category: 'jeans', run_id: 'SAVED', newest_ms: now - 10 * day },
+        { category: 'jeans', run_id: 'LATEST', newest_ms: now - 9 * day },
+    ];
+    const saved = [{ category: 'jeans', run_id: 'SAVED', saved_at: new Date(now - 10 * day).toISOString() },
+                   { category: 'jeans', run_id: 'ANCIENT', saved_at: new Date(now - 31 * day).toISOString() }];
+    const plan = retentionPlan({ runs, saved, latest: { jeans: 'LATEST' }, now });
+    assert.deepEqual(plan.unsaved.map((r) => r.run_id), ['OLD']);
+    assert.deepEqual(plan.expiredSaved.map((r) => r.run_id), ['ANCIENT']);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);
