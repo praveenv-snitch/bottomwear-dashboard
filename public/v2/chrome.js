@@ -42,6 +42,10 @@ export class Chrome {
         this.menuButton.addEventListener('click', () => this.toggleMenu());
         bar.appendChild(this.menuButton);
 
+        // The Snitch mark, the same SVG as the topwear site (SnitchAllocEngine
+        // web/template.html, `.logo`), on a dark chip so its white stroke reads here too.
+        bar.appendChild(buildLogo());
+
         this.title = document.createElement('h1');
         this.title.className = 'chrome-title';
         bar.appendChild(this.title);
@@ -339,17 +343,39 @@ export class Chrome {
         this.fillPickers();
     }
 
+    /** Saved allocations (GET /api/saved-runs rows). The pickers list only these. */
+    setSaved(rows) {
+        this.saved = new Set((rows || []).map((r) => `${r.category}/${r.run_id}`));
+        this.savedLabels = new Map((rows || []).map((r) => [`${r.category}/${r.run_id}`, r.label || '']));
+        this.fillPickers();
+        if (this.runPicker) this.runPicker.value = this.state.get('run') || '';
+        if (this.vsPicker) this.vsPicker.value = this.state.get('vs') || '';
+    }
+
     fillPickers() {
         const cat = this.state.get('cat') || 'trousers';
+        const selected = this.state.get('run');
+        // 2026-12-15: Results, Diagnostics and Dispatch pick from SAVED allocations only.
+        // The selected run stays listed even when unsaved (e.g. one that just finished),
+        // marked so, rather than silently vanishing from the picker.
+        const isSaved = (r) => !this.saved || this.saved.has(`${r.category}/${r.run_id}`);
         const runs = ((this.index && this.index.runs) || [])
-            .filter((r) => r.category === cat)
+            .filter((r) => r.category === cat && (isSaved(r) || r.run_id === selected))
             .sort((a, b) => String(b.as_of_ts).localeCompare(String(a.as_of_ts)));
 
         for (const [select, placeholder] of [[this.runPicker, null], [this.vsPicker, 'none']]) {
             select.textContent = '';
             if (placeholder) select.appendChild(option('', placeholder));
-            for (const r of runs) select.appendChild(option(r.run_id, runLabel(r)));
+            if (!runs.length && !placeholder) select.appendChild(option('', 'No saved allocations yet'));
+            for (const r of runs) {
+                if (placeholder && r.run_id === selected) continue;   // never "compare with itself"
+                const label = (this.savedLabels && this.savedLabels.get(`${r.category}/${r.run_id}`)) || '';
+                const tag = isSaved(r) ? (label ? ` \u00B7 \u2605 ${label}` : ' \u00B7 \u2605 saved') : ' \u00B7 not saved';
+                select.appendChild(option(r.run_id, runLabel(r) + tag));
+            }
         }
+        this.vsPicker.title = 'Compare with another saved allocation (Allocation Results shows the side-by-side).';
+        this.runPicker.title = 'Saved allocations in this category. Save a run on Run Allocation to list it here.';
     }
 
     /** Reflect the current hash into the bar. Never the other way round. */
@@ -450,6 +476,31 @@ function runLabel(r) {
     // full one, so the marker rides directly behind it rather than at the head of the row.
     const scope = isScoped(r) ? ` · ◆ SCOPED ${scopeSummary(r)}` : '';
     return `${fmtTimestamp(r.as_of_ts)} · ${categoryLabel(r.category).toUpperCase()} · ${fill} · ${status} · ${need === null ? MISSING : need} opt${scope}`;
+}
+
+function buildLogo() {
+    const NS = 'http://www.w3.org/2000/svg';
+    const logo = span('chrome-logo');
+    logo.title = 'Snitch \u00B7 Bottomwear Allocation';
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 40 40');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', 'chrome-logo-mark');
+    const g = document.createElementNS(NS, 'g');
+    for (const [k, v] of [['fill', 'none'], ['stroke', '#fff'], ['stroke-width', '2.6'], ['stroke-linecap', 'round']]) g.setAttribute(k, v);
+    for (const d of ['M29 11.5c-1.6-2.6-4.6-4-8.6-4-5 0-8.4 2.4-8.4 6 0 7.6 17.6 4.8 17.6 13 0 3.8-3.6 6.4-8.9 6.4-4.3 0-7.6-1.6-9.2-4.4',
+                     'M15 3.5v33M25 3.5v33', 'M8.5 20h23']) {
+        const p = document.createElementNS(NS, 'path');
+        p.setAttribute('d', d);
+        g.appendChild(p);
+    }
+    svg.appendChild(g);
+    const word = span('chrome-logo-word');
+    word.textContent = 'SNITCH';
+    const app = span('chrome-logo-app');
+    app.textContent = 'Bottomwear';
+    logo.append(svg, word, app);
+    return logo;
 }
 
 function option(value, text) {
