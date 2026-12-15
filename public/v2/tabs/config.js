@@ -32,8 +32,9 @@ import { PHASES, Runner, buildDispatchBody, phaseIndex, recallToken, windowSelec
 import { dedupe, parsePasted, pasteList, resolveNet, searchMultiSelect, segmented }
     from '../components/pickers.js';
 import {
-    EXPORT_FILES, SO_FILE, allocationCsv, blockActive, blockText, buildSaveBody, csvFilename, downloadExport,
-    downloadText, lookupSavedRun, releaseSavedRun, saveRun,
+    EXPORT_FILES, PASS_LEGEND, SO_FILE, SO_TAGGED_FILE, allocationCsv, blockActive, blockText, buildSaveBody,
+    csvFilename, downloadExport, downloadText, exportUrl, filterSo, lookupSavedRun, parseCsv, releaseSavedRun,
+    saveRun, soTagSummary,
 } from '../components/savedruns.js';
 
 const TIER = 2;
@@ -388,6 +389,23 @@ function settingsRow(rerender, rules) {
             label.appendChild(box);
             label.appendChild(el('span', 'cfg-toggle-label', setting.label));
             cell.appendChild(label);
+        } else if (setting.type === 'select') {
+            cell.appendChild(el('span', 'cfg-field-label', setting.label));
+            const select = el('select', 'cfg-input cfg-input-sm');
+            for (const opt of setting.options) {
+                const o = document.createElement('option');
+                o.value = opt.value;
+                o.textContent = opt.label;
+                select.appendChild(o);
+            }
+            select.value = draft.settings[setting.key] || setting.fallback;
+            select.disabled = disabled;
+            select.addEventListener('change', () => {
+                draft.settings[setting.key] = select.value;
+                rerender();
+            });
+            cell.appendChild(select);
+            if (disabled && setting.dimReason) cell.appendChild(el('span', 'cfg-dim-reason', setting.dimReason));
         } else {
             cell.appendChild(el('span', 'cfg-field-label', setting.label));
             const input = el('input', 'cfg-input cfg-input-sm');
@@ -1175,38 +1193,60 @@ function renderOutputs(section, state, ctx = null) {
  */
 function saveOutputRow(cat, runId, blocked, ctx) {
     const box = el('div', 'cfg-save');
-    const row = el('div', 'cfg-save-row');
-    const files = el('div', 'cfg-save-row cfg-download-row');
+    const primary = el('div', 'cfg-save-row');
+    const secondary = el('div', 'cfg-save-row cfg-save-secondary');
     const status = el('p', 'cfg-save-status');
-
-    const saveBtn = el('button', 'cfg-run cfg-run-primary', 'Save output');
-    saveBtn.type = 'button';
-    saveBtn.title = 'Add to Saved allocations and hold this run\u2019s stock until 10:00 IST tomorrow.';
-
-    // Beside Save output, as asked: the SO file is the order itself.
-    const soBtn = el('button', 'cfg-run', SO_FILE.label);
-    soBtn.type = 'button';
-    soBtn.title = SO_FILE.title;
-
-    const releaseBtn = el('button', 'cfg-run', 'Release stock');
-    releaseBtn.type = 'button';
-    releaseBtn.title = 'Give the held units back so the next run can allocate them.';
-    releaseBtn.hidden = true;
+    const soPanel = el('div', 'cfg-so-filter');
+    soPanel.hidden = true;
 
     const say = (text, tone) => {
         status.textContent = text;
         status.className = `cfg-save-status${tone ? ` cfg-outcome-${tone}` : ''}`;
     };
+    const button = (label, cls, title) => {
+        const b = el('button', cls, label);
+        b.type = 'button';
+        b.title = title;
+        return b;
+    };
+    const detailedSpec = EXPORT_FILES.find((f) => f.file === 'allocation_detailed.csv');
+
+    // Primary: the two files an operator actually sends (2026-12-15).
+    const csvBtn = button('\u2B07 Download detailed CSV', 'cfg-run cfg-run-primary', detailedSpec.title);
+    const soBtn = button('\u2B07 Download SO', 'cfg-run cfg-run-primary', SO_FILE.title);
+    const soFilterBtn = button('Filter SO\u2026', 'cfg-run cfg-run-ghost',
+        'Choose which passes and candidate classes go into the SO file. Item codes are renumbered so they stay continuous.');
+
+    // Secondary: save + hold, other downloads.
+    const saveBtn = button('Save output', 'cfg-run', 'Add to Saved allocations (kept 30 days). Holds the stock if "Hold stock" is ticked.');
+    const holdLabel = el('label', 'cfg-toggle cfg-hold');
+    holdLabel.title = 'ON by default. The next run subtracts these units until 10:00 IST tomorrow. Release gives them back early.';
+    const holdBox = document.createElement('input');
+    holdBox.type = 'checkbox';
+    holdBox.checked = true;
+    holdLabel.append(holdBox, el('span', 'cfg-toggle-label', 'Hold stock'));
+    const releaseBtn = button('Release stock', 'cfg-run cfg-run-warn', 'Give the held units back so the next run can allocate them.');
+    releaseBtn.hidden = true;
+
+    const menu = document.createElement('details');
+    menu.className = 'cfg-menu';
+    const summary = document.createElement('summary');
+    summary.className = 'cfg-run';
+    summary.textContent = 'Other downloads \u25BE';
+    summary.title = 'WMS upload, SKU x facility mapping, unfilled need';
+    const list = el('div', 'cfg-menu-list');
+    menu.append(summary, list);
+
     const showSaved = (rec) => {
         saveBtn.disabled = true;
-        saveBtn.textContent = 'Saved';
+        saveBtn.textContent = '\u2713 Saved';
+        holdLabel.hidden = true;
         releaseBtn.hidden = !blockActive(rec && rec.block);
         const hold = rec && blockText(rec.block);
         say(`Saved on ${String((rec && rec.saved_at) || '').slice(0, 16).replace('T', ' ')}.`
             + (hold ? ` ${hold}.` : ''), 'ok');
     };
 
-    // Already-saved is answered before the operator clicks.
     if (savedLookup.key === `${cat}/${runId}`) {
         if (savedLookup.saved) showSaved(savedLookup.record);
     } else if (ctx && ctx.rerender) {
@@ -1221,14 +1261,15 @@ function saveOutputRow(cat, runId, blocked, ctx) {
 
     saveBtn.addEventListener('click', async () => {
         saveBtn.disabled = true;
-        say('Saving…');
+        say('Saving\u2026');
         const sameRun = ctx && ctx.record && ctx.record.run_id === runId ? ctx.record : null;
-        const outcome = await saveRun(buildSaveBody({ category: cat, runId, record: sameRun }));
+        const outcome = await saveRun(buildSaveBody({ category: cat, runId, record: sameRun, hold: holdBox.checked }));
         if (outcome.kind === 'saved' || outcome.kind === 'already') {
             savedLookup = { key: `${cat}/${runId}`, saved: true, record: outcome.record,
                             at: outcome.record && outcome.record.saved_at, pending: false };
             showSaved(outcome.record);
             if (outcome.kind === 'saved') say(outcome.message, 'ok');
+            document.dispatchEvent(new CustomEvent('v2:saved', { detail: { category: cat, run_id: runId } }));
         } else {
             saveBtn.disabled = false;
             say(outcome.message + (outcome.reasons ? ` ${outcome.reasons.join('; ')}` : ''), 'warn');
@@ -1246,50 +1287,112 @@ function saveOutputRow(cat, runId, blocked, ctx) {
         say(result.message, result.ok ? 'ok' : 'warn');
     });
 
-    soBtn.addEventListener('click', async () => {
-        soBtn.disabled = true;
-        say('Downloading…');
-        const result = await downloadExport(cat, runId, SO_FILE.file);
-        say(result.message, result.ok ? 'ok' : 'warn');
-        soBtn.disabled = false;
-    });
-
-    for (const spec of EXPORT_FILES) {
-        const btn = el('button', 'cfg-run', spec.label);
-        btn.type = 'button';
-        btn.title = spec.title;
-        btn.addEventListener('click', async () => {
-            btn.disabled = true;
-            say('Downloading…');
-            let result = await downloadExport(cat, runId, spec.file);
-            // A fresh run from before 14 Dec has no uploaded files, but its options
-            // payload is still in R2: build the allocation CSV from that instead.
-            // RPL runs never publish an options payload, so never try it for them: that
-            // was the "payload options unavailable ... (HTTP 404)" error.
-            if (!result.ok && result.missing && spec.file === 'allocation_detailed.csv'
-                && !String(runId).startsWith('RPL-') && ctx && ctx.store) {
-                try {
-                    const options = await ctx.store.payload(cat, runId, 'options');
-                    let stores = null;
-                    try { stores = await ctx.store.payload(cat, runId, 'stores'); } catch { stores = null; }
-                    downloadText(csvFilename(cat, runId), allocationCsv(options, stores));
-                    result = { ok: true, message: `${options.rowCount} allocated lines downloaded (older run: built from its published payload).` };
-                } catch (err) {
-                    result = { ok: false, message: `${result.message} (${err.message})` };
-                }
+    const downloadFile = async (btn, spec) => {
+        btn.disabled = true;
+        say('Downloading\u2026');
+        let result = await downloadExport(cat, runId, spec.file);
+        // A fresh run from before 14 Dec has no uploaded files, but its options payload
+        // is still in R2: build the allocation CSV from that. Never for RPL (no payload).
+        if (!result.ok && result.missing && spec.file === 'allocation_detailed.csv'
+            && !String(runId).startsWith('RPL-') && ctx && ctx.store) {
+            try {
+                const options = await ctx.store.payload(cat, runId, 'options');
+                let stores = null;
+                try { stores = await ctx.store.payload(cat, runId, 'stores'); } catch { stores = null; }
+                downloadText(csvFilename(cat, runId), allocationCsv(options, stores));
+                result = { ok: true, message: `${options.rowCount} allocated lines downloaded (older run: built from its published payload).` };
+            } catch (err) {
+                result = { ok: false, message: `${result.message} (${err.message})` };
             }
-            say(result.message, result.ok ? 'ok' : 'warn');
-            btn.disabled = false;
-        });
-        files.appendChild(btn);
+        }
+        say(result.message, result.ok ? 'ok' : 'warn');
+        btn.disabled = false;
+    };
+
+    csvBtn.addEventListener('click', () => downloadFile(csvBtn, detailedSpec));
+    soBtn.addEventListener('click', () => downloadFile(soBtn, SO_FILE));
+    for (const spec of EXPORT_FILES) {
+        if (spec.file === detailedSpec.file) continue;
+        const item = button(spec.label, 'cfg-menu-item', spec.title);
+        item.addEventListener('click', () => { menu.open = false; downloadFile(item, spec); });
+        list.appendChild(item);
     }
 
-    const toList = el('a', 'cfg-saved-link cfg-saved-inline', 'Saved allocations →');
+    soFilterBtn.addEventListener('click', async () => {
+        if (!soPanel.hidden) { soPanel.hidden = true; return; }
+        soPanel.hidden = false;
+        soPanel.textContent = 'Loading SO lines\u2026';
+        let rows;
+        try {
+            const r = await fetch(exportUrl(cat, runId, SO_TAGGED_FILE));
+            if (!r.ok) throw new Error(r.status === 404
+                ? 'this run has no tagged SO file (runs from 15 Dec 2026 on have one) \u2014 re-run to filter'
+                : `HTTP ${r.status}`);
+            rows = parseCsv(await r.text());
+        } catch (err) {
+            soPanel.textContent = `Cannot filter: ${err.message}.`;
+            return;
+        }
+        renderSoFilter(soPanel, rows, cat, runId, say);
+    });
+
+    const toList = el('a', 'cfg-saved-link cfg-saved-inline', 'Saved allocations \u2192');
     toList.href = '#/saved';
 
-    row.append(saveBtn, soBtn, releaseBtn, toList);
-    box.append(row, files, status);
+    primary.append(csvBtn, soBtn, soFilterBtn, menu);
+    secondary.append(saveBtn, holdLabel, releaseBtn, toList);
+    box.append(primary, soPanel, secondary, status);
     return box;
+}
+
+/** Pass / class checkboxes, live counts, and the filtered download. */
+function renderSoFilter(panel, rows, cat, runId, say) {
+    panel.textContent = '';
+    const tags = soTagSummary(rows);
+    const chosen = { passes: new Set(tags.passes.map((t) => t.value)),
+                     classes: new Set(tags.classes.map((t) => t.value)) };
+    const count = el('p', 'cfg-help');
+    const refresh = () => {
+        const r = filterSo(rows, { passes: [...chosen.passes], classes: [...chosen.classes] });
+        count.textContent = `${r.orders} SOs \u00B7 ${r.lines} lines \u00B7 ${r.units.toLocaleString('en-IN')} units`
+            + (r.droppedOrders ? ` \u00B7 ${r.droppedOrders} SOs fall under 15 units and are left out` : '');
+        return r;
+    };
+    const group = (title, help, items, set, legend) => {
+        const g = el('fieldset', 'cfg-so-group');
+        const lg = el('legend', null, title);
+        lg.title = help;
+        g.appendChild(lg);
+        for (const t of items) {
+            const label = el('label', 'cfg-chip');
+            label.title = (legend && legend[t.value]) || t.value;
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.checked = true;
+            box.addEventListener('change', () => {
+                if (box.checked) set.add(t.value); else set.delete(t.value);
+                refresh();
+            });
+            label.append(box, el('span', null, `${t.value} `), el('span', 'cfg-chip-n', t.units.toLocaleString('en-IN')));
+            g.appendChild(label);
+        }
+        return g;
+    };
+    panel.appendChild(group('Pass', 'The allocation pass that placed the line. Hover a pass for what it means.',
+        tags.passes, chosen.passes, PASS_LEGEND));
+    panel.appendChild(group('Candidate class', 'Warehouse ALLOCATION_STATUS of the option (RPL for replenishment, PREPACK for pack codes).',
+        tags.classes, chosen.classes, null));
+    const go = el('button', 'cfg-run cfg-run-primary', '\u2B07 Download filtered SO');
+    go.type = 'button';
+    go.title = 'Only the ticked lines. "Sale Order Item Code*" is renumbered 1..n within each SO.';
+    go.addEventListener('click', () => {
+        const r = refresh();
+        if (!r.lines) { say('Nothing selected: no lines to download.', 'warn'); return; }
+        downloadText(`${cat}_${runId}_so_order_filtered.csv`, r.csv);
+        say(`Filtered SO: ${r.orders} SOs, ${r.lines} lines downloaded.`, 'ok');
+    });
+    panel.append(count, go);
+    refresh();
 }
 
 
@@ -1318,21 +1421,30 @@ function renderOutcome(section, outcome) {
     }
 }
 
+const PHASE_LABELS = {
+    validating: 'Validate', fetching_snapshot: 'Fetch data', engine: 'Allocate',
+    gates: 'Quality gates', publishing: 'Publish',
+};
+
+/** The run stepper: numbered steps joined by a bar, ending in a clear Done state. */
 function renderProgress(section, state) {
     const wrap = el('div', 'cfg-progress');
-    const ladder = el('ol', 'cfg-ladder-phases');
+    const finished = state.phase === 'done';
+    const failed = state.phase === 'failed' || state.phase === 'rejected';
     const at = phaseIndex(state.phase);
-    PHASES.forEach((phase, index) => {
-        // Past / present / future, so a failure shows WHICH step it stopped on. "failed"
-        // alone is not actionable; "failed during gates" is.
-        const done = at > index || (state.phase === 'done' && at === -1);
-        const current = at === index;
-        const item = el('li', `cfg-phase${done ? ' is-done' : ''}${current ? ' is-current' : ''}`);
-        item.appendChild(el('span', 'cfg-phase-dot', done ? '\u25cf' : current ? '\u25d0' : '\u25cb'));
-        item.appendChild(el('span', null, phase.replace(/_/g, ' ')));
-        ladder.appendChild(item);
+    const stepper = el('ol', `cfg-stepper${finished ? ' is-finished' : ''}${failed ? ' is-failed' : ''}`);
+    [...PHASES, 'done'].forEach((phase, index) => {
+        const isDone = finished || at > index;
+        const isCurrent = !finished && at === index;
+        // A failure is drawn on the step it stopped at: the last one reached.
+        const isFail = failed && index === Math.max(0, at);
+        const li = el('li', `cfg-step${isDone ? ' is-done' : ''}${isCurrent && !failed ? ' is-current' : ''}`
+            + `${isFail ? ' is-fail' : ''}`);
+        li.appendChild(el('span', 'cfg-step-dot', isFail ? '\u2715' : isDone ? '\u2713' : String(index + 1)));
+        li.appendChild(el('span', 'cfg-step-label', phase === 'done' ? 'Done' : (PHASE_LABELS[phase] || phase)));
+        stepper.appendChild(li);
     });
-    wrap.appendChild(ladder);
+    wrap.appendChild(stepper);
 
     const line = el('p', 'cfg-progress-line');
     if (state.phase === 'rejected') {
@@ -1341,15 +1453,14 @@ function renderProgress(section, state) {
     } else if (state.phase === 'failed') {
         line.classList.add('cfg-outcome-bad');
         line.textContent = state.detail || 'The run failed.';
-    } else if (state.phase === 'done') {
+    } else if (finished) {
         const blockedRun = state.runStatus && state.runStatus !== 'PASS';
-        line.classList.add(blockedRun ? 'cfg-outcome-warn' : 'cfg-outcome-ok');
+        line.classList.add('cfg-complete', blockedRun ? 'cfg-outcome-warn' : 'cfg-outcome-ok');
         line.textContent = blockedRun
-            // E5 on screen: the evidence is published, the operational files are not.
-            ? `Finished as ${state.runStatus}. Files are below; it will not become the default run.`
-            : `Finished. ${state.runId || ''}`.trim();
+            ? `\u26A0 Finished as ${state.runStatus}. Files are below; it will not become the default run.`
+            : `\u2714 Allocation complete \u2014 ${state.runId || ''}. Download or save it below.`;
     } else {
-        line.textContent = state.detail || 'Following the run...';
+        line.textContent = state.detail || 'Following the run\u2026';
     }
     wrap.appendChild(line);
 
