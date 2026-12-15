@@ -101,6 +101,14 @@ function rowNode(row) {
 
     const meta = el('div', 'sv-row-meta');
     meta.appendChild(el('span', 'sv-meta-item', `Saved ${savedAt(row.saved_at)}`));
+    // Saved allocations are kept 30 days (Worker retention cron, 2026-12-15).
+    const exp = Date.parse(row.saved_at || '') + 30 * 86_400_000;
+    if (Number.isFinite(exp)) {
+        const days = Math.max(0, Math.ceil((exp - Date.now()) / 86_400_000));
+        const item = el('span', `sv-meta-item${days <= 5 ? ' is-warn' : ''}`, `Expires in ${days} day${days === 1 ? '' : 's'}`);
+        item.title = 'Saved allocations are deleted 30 days after saving, with their files.';
+        meta.appendChild(item);
+    }
     if (row.label) meta.appendChild(el('span', 'sv-meta-item sv-meta-run', row.run_id));
     if (row.as_of_ts) {
         meta.appendChild(el('span', 'sv-meta-item', `Run ${fmtTimestamp(row.as_of_ts)}`));
@@ -156,12 +164,13 @@ function rowNode(row) {
     }
     const del = el('button', 'sv-row-btn sv-row-btn-danger', 'Delete');
     del.type = 'button';
-    del.title = 'Remove from Saved allocations (also releases its stock). The run itself is kept.';
+    del.title = 'Remove from Saved allocations and release its stock. An unsaved run is deleted from storage after 3 days.';
     del.addEventListener('click', async () => {
         if (!window.confirm(`Delete saved allocation ${row.label || row.run_id}? Its held stock is released.`)) return;
         del.disabled = true;
         const r = await deleteSavedRun(cat, row.run_id);
         say(r.message, r.ok);
+        if (r.ok) document.dispatchEvent(new CustomEvent('v2:saved', { detail: { category: cat, run_id: row.run_id } }));
         if (r.ok) await load(); else del.disabled = false;
     });
     actions.appendChild(del);
