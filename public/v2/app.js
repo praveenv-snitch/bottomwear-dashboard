@@ -6,7 +6,7 @@
 //
 // Boot order matters and is the reason the picker works on a cold page:
 //   1. runs_index              (tier 0, one request)
-//   2. latest pointer          only if the hash names no run
+//   2. latest pointer          only if vthe hash names no run
 //   3. the tab's own tier      requested by the tab, not by this module
 //
 // Step 2 is the single uncacheable request in the whole page load. Every request after
@@ -46,14 +46,35 @@ export async function boot({ root, source = new ApiSource(), win = window } = {}
         chrome.setIndex({ schema: 1, runs: [] });
     }
 
+    // Saved allocations: the run pickers list only these (2026-12-15).
+    let savedRows = [];
+    const loadSaved = async () => {
+        try {
+            const res = await fetch('/api/saved-runs', { cache: 'no-store' });
+            savedRows = res.ok ? ((await res.json()).saved || []) : [];
+        } catch { savedRows = []; }
+        chrome.setSaved(savedRows);
+    };
+    await loadSaved();
+    document.addEventListener('v2:saved', () => { loadSaved(); });
+
     const cat = state.get('cat') || 'trousers';
     if (!state.get('run')) {
-        try {
-            const runId = await store.latestRunId(cat);
-            state.patch({ cat, run: runId });
-        } catch (err) {
-            console.error(`no latest pointer for ${cat}`, err);
-            state.patch({ cat });
+        // Default: the newest SAVED run that has payloads; else the latest run.
+        const indexed = new Set(((store.index && store.index.runs) || [])
+            .filter((r) => r.category === cat).map((r) => r.run_id));
+        const newestSaved = savedRows.filter((r) => r.category === cat && indexed.has(r.run_id))
+            .sort((a, b) => String(b.saved_at).localeCompare(String(a.saved_at)))[0];
+        if (newestSaved) {
+            state.patch({ cat, run: newestSaved.run_id });
+        } else {
+            try {
+                const runId = await store.latestRunId(cat);
+                state.patch({ cat, run: runId });
+            } catch (err) {
+                console.error(`no latest pointer for ${cat}`, err);
+                state.patch({ cat });
+            }
         }
     }
 
