@@ -115,6 +115,7 @@ function clickInFrame(id) {
     const doc = frameDoc();
     const target = doc && doc.getElementById(id);
     if (target) target.click();
+    return Boolean(target);
 }
 
 function buildControls() {
@@ -143,7 +144,18 @@ function buildControls() {
     proxyLabel = document.createElement('span');
     proxyLabel.textContent = 'Refresh Data';
     proxyRefresh.appendChild(proxyLabel);
-    proxyRefresh.addEventListener('click', () => clickInFrame('btn-refresh-data'));
+    proxyRefresh.addEventListener('click', () => {
+        // Acknowledge the click at once; the real label takes over within a moment.
+        proxyRefresh.disabled = true;
+        proxyLabel.textContent = 'Requesting\u2026';
+        if (!clickInFrame('btn-refresh-data')) {
+            proxyRefresh.disabled = false;
+            proxyLabel.textContent = 'Refresh Data';
+            proxyRefresh.title = 'Store Health is still loading \u2014 try again in a moment.';
+            return;
+        }
+        setTimeout(syncControls, 50);
+    });
 
     proxyBadge = document.createElement('span');
     proxyBadge.className = 'sh-badge';
@@ -230,9 +242,21 @@ export function mount(ctx) {
     // it yet. The observer is watching nodes that reload throws away, so it is dropped
     // here and re-attached on the next `snitch:ready`.
     frame.addEventListener('load', () => {
-        ready = false;
         if (observer) { observer.disconnect(); observer = null; }
         hideEmbeddedNav();
+        // RACE FIX (2026-12-15): `snitch:ready` can arrive BEFORE this load event. Resetting
+        // `ready` unconditionally then left the shell deaf for the page's whole life: the
+        // header Refresh never showed "Refreshing…", and the run-date badge stayed blank.
+        // The page also sets a flag, so ask it directly.
+        let w = null;
+        try { w = frame.contentWindow; } catch { w = null; }
+        if (w && w.__snitchReady) {
+            ready = true;
+            w.postMessage({ type: 'snitch:category', value: wanted }, window.location.origin);
+            watchControls();
+        } else {
+            ready = false;
+        }
     });
 
     controls = buildControls();
