@@ -1774,5 +1774,16 @@ await test('insights and compare read the summary payload', async () => {
     assert.equal(rows.find((r) => r.label === 'Fill %').delta, 0);
 });
 
+await test('SO filter counts a prepack code at its depth in the 15-unit rule', async () => {
+    const csv = 'Sales Order Code*,Sale Order Item Code*,Item SKU Code*,Quantity,PASS,CANDIDATE_CLASS\r\n'
+        + 'AAA1,AAA11,PP6-4JE1-01-001,2,PREPACK,PREPACK\r\n'
+        + 'AAA1,AAA12,4JE1-01-28,1,LOOP1_SAME,FRESH\r\n'
+        + 'AAA1,AAA13,4JE1-01-38,1,LOOP1_SAME,FRESH\r\n'
+        + 'AAA1,AAA14,PP6-4JE1-01-002,1,PREPACK,PREPACK\r\n';
+    const r = filterSo(parseCsv(csv), {});
+    assert.equal(r.orders, 1, '3 packs (18) + 2 loose = 20 units: kept');
+    assert.equal(r.units, 20);
+});
+
 console.log(`\n  ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
