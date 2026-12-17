@@ -309,8 +309,14 @@ export function filterSo(rows, { passes = null, classes = null } = {}) {
     const keepP = passes ? new Set(passes) : null, keepC = classes ? new Set(classes) : null;
     let kept = body.filter((r) => (!keepP || keepP.has(r[pi] || 'UNKNOWN'))
                                && (!keepC || keepC.has(r[ci] || 'UNKNOWN')));
+    // 15 UNITS, a prepack code counting at its depth (PP6 = 6), as the engine does.
+    const sku = head.indexOf('Item SKU Code*');
+    const unitsOf = (r) => {
+        const m = /^PP(\d+)-/i.exec(String(r[sku] || ''));
+        return (Number(r[qi]) || 0) * (m ? Number(m[1]) : 1);
+    };
     const totals = new Map();
-    for (const r of kept) totals.set(r[so], (totals.get(r[so]) || 0) + (Number(r[qi]) || 0));
+    for (const r of kept) totals.set(r[so], (totals.get(r[so]) || 0) + unitsOf(r));
     const small = new Set([...totals].filter(([, q]) => q < SO_MIN_QTY).map(([k]) => k));
     const droppedUnits = [...small].reduce((n, k) => n + totals.get(k), 0);
     kept = kept.filter((r) => !small.has(r[so]));
@@ -325,7 +331,7 @@ export function filterSo(rows, { passes = null, classes = null } = {}) {
     const drop = new Set(SO_TAG_COLUMNS.map((c) => head.indexOf(c)).filter((i) => i >= 0));
     const strip = (r) => r.filter((_, i) => !drop.has(i));
     const csv = [strip(head), ...out.map(strip)].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
-    return { csv, lines: out.length, units: out.reduce((n, r) => n + (Number(r[qi]) || 0), 0),
+    return { csv, lines: out.length, units: out.reduce((n, r) => n + unitsOf(r), 0),
              orders: seq.size, droppedOrders: small.size, droppedUnits };
 }
 
