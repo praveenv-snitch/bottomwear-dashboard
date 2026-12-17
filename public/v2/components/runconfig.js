@@ -138,10 +138,10 @@ export const RUN_SETTINGS = [
         // keeps its own name (`enable_prepack_swap`); only the screen wording changed.
         key: 'enable_prepack_swap', engines: ['FRESH'], label: 'Use prepack', type: 'bool',
         fallback: false,
-        help: 'OFF by default. S/M/L/XL of a prepack SKU become packs (S1 M2 L2 XL1), '
-            + 'XS/XXL stay loose, cap 3 packs. Runs before the 15-unit facility floor, '
-            + 'which counts loose units only. Do NOT also run run_prepack_swap.py on the '
-            + 'same output - the two share one code register and would double-allocate.',
+        help: 'OFF by default. Topwear rule: a store gets exactly 2 packs (S1 M2 L2 XL1) of a style '
+            + '+ 1 loose XS + 1 loose XXL, only when 2 live PP6 codes are in its own-zone warehouse '
+            + '(North TAURU, South WH2/WH1) and the master shows the packs; otherwise the loose curve stays. '
+            + 'Packs count at 6 units in the 15-unit minimum and the SO. PP4/PP16 codes are not used.',
     },
     {
         // RunConfig.allow_cross_zone, 2026-12-14. Both engines read it. Off (default):
