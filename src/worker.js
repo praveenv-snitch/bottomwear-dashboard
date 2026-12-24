@@ -64,6 +64,8 @@ const REFRESH_WORKFLOW_FILE = 'refresh-data.yml';
 // surfaces that as 502 rather than silently reporting success.
 const ENGINE_REPO = 'praveenv-snitch/bottomwear-engine';
 const ALLOCATION_WORKFLOW_FILE = 'allocation-run.yml';
+// The RPL simulator's inputs (export_rpl_sim.py), rebuilt every morning and on demand.
+const RPL_SIM_WORKFLOW_FILE = 'rpl-sim.yml';
 const ENGINE_REPO_READY = true;
 
 const ROUTES = [
@@ -86,6 +88,9 @@ const ROUTES = [
     ['POST', /^\/api\/trigger-run$/, handleTriggerRun],
     ['POST', /^\/api\/trigger-refresh$/, handleTriggerRefresh],
     ['GET', /^\/api\/refresh-status$/, handleRefreshStatus],
+    ['GET', new RegExp(`^/api/rpl-sim/${CATEGORY}$`), handleRplSim],
+    ['POST', /^\/api\/trigger-rpl-sim$/, handleTriggerRplSim],
+    ['GET', /^\/api\/rpl-sim-status$/, handleRplSimStatus],
 ];
 
 export default {
@@ -752,7 +757,10 @@ const SELECTOR_DIMS = new Set([
 ]);
 const PRIORITY_METHODS = new Set(['FIT_NEED', 'TOTAL_NEED', 'MTD_TARGET']);
 const ALLOCATION_TYPES = new Set(['FRESH', 'RPL']);
-const RPL_KEYS = new Set(['max_held', 'excluded_windows', 'facility_minimum']);
+const RPL_KEYS = new Set(['max_held', 'excluded_windows', 'facility_minimum',
+                          'pareto_pct', 'need_days', 'require_full_size']);
+// The RPL eligibility rules (engine 2026-12-23). null switches a rule off for the run.
+const RPL_NEED_DAYS = new Set([7, 15, 30]);
 // RunConfig fields the replenishment engine never reads. Refused rather than forwarded:
 // a run whose record claims a setting the engine ignored cannot be reproduced from its
 // own metadata. `delivery_filter_enabled` is worse still -- the engine RAISES on it.
@@ -834,6 +842,16 @@ export function validateRunRequest(body) {
                         && rpl.excluded_windows.length >= APPROVED_WINDOWS.size) {
                         errors.push('rpl.excluded_windows leaves no approved window');
                     }
+                }
+                if ('pareto_pct' in rpl && rpl.pareto_pct !== null
+                    && !(typeof rpl.pareto_pct === 'number' && rpl.pareto_pct > 0 && rpl.pareto_pct <= 100)) {
+                    errors.push('rpl.pareto_pct must be a number in (0, 100], or null');
+                }
+                if ('need_days' in rpl && rpl.need_days !== null && !RPL_NEED_DAYS.has(rpl.need_days)) {
+                    errors.push('rpl.need_days must be 7, 15 or 30, or null');
+                }
+                if ('require_full_size' in rpl && typeof rpl.require_full_size !== 'boolean') {
+                    errors.push('rpl.require_full_size must be a boolean');
                 }
                 const held = rpl.max_held;
                 if (held !== undefined && held !== null && String(held).toLowerCase() !== 'none'
@@ -1060,6 +1078,28 @@ async function handleTriggerRefresh(match, url, env) {
         `https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/${REFRESH_WORKFLOW_FILE}/dispatches`,
         { method: 'POST', body: JSON.stringify({ ref: 'main' }) });
     return new Response(null, { status: ghResponse.status });
+}
+
+// Rewritten in place by every rebuild, so it revalidates rather than caching.
+async function handleRplSim(match, url, env, request) {
+    return serveKey(env, `rpl_sim/${match[1]}.json.gz`, { cacheControl: 'no-cache', request });
+}
+
+async function handleTriggerRplSim(match, url, env) {
+    if (!env.GITHUB_PAT) return jsonResponse({ error: 'not_configured' }, 501);
+    const ghResponse = await githubFetch(env,
+        `https://api.github.com/repos/${ENGINE_REPO}/actions/workflows/${RPL_SIM_WORKFLOW_FILE}/dispatches`,
+        { method: 'POST', body: JSON.stringify({ ref: 'main' }) });
+    return new Response(null, { status: ghResponse.status });
+}
+
+async function handleRplSimStatus(match, url, env) {
+    if (!env.GITHUB_PAT) return jsonResponse({ error: 'not_configured' }, 501);
+    const run = await findRun(env, RPL_SIM_WORKFLOW_FILE, ENGINE_REPO, () => true);
+    if (run === undefined) return jsonResponse({ error: 'github_api_error' }, 502);
+    if (!run) return jsonResponse({ status: null });
+    return jsonResponse({ status: run.status, conclusion: run.conclusion,
+                          created_at: run.created_at, html_url: run.html_url });
 }
 
 async function handleRefreshStatus(match, url, env) {
