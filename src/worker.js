@@ -760,7 +760,7 @@ const ALLOCATION_TYPES = new Set(['FRESH', 'RPL']);
 const RPL_KEYS = new Set(['max_held', 'excluded_windows', 'facility_minimum',
                           'pareto_pct', 'need_days', 'require_full_size']);
 // The RPL eligibility rules (engine 2026-12-23). null switches a rule off for the run.
-const RPL_NEED_DAYS = new Set([7, 15, 30]);
+const RPL_NEED_DAYS_MAX = 60;
 // RunConfig fields the replenishment engine never reads. Refused rather than forwarded:
 // a run whose record claims a setting the engine ignored cannot be reproduced from its
 // own metadata. `delivery_filter_enabled` is worse still -- the engine RAISES on it.
@@ -847,8 +847,9 @@ export function validateRunRequest(body) {
                     && !(typeof rpl.pareto_pct === 'number' && rpl.pareto_pct > 0 && rpl.pareto_pct <= 100)) {
                     errors.push('rpl.pareto_pct must be a number in (0, 100], or null');
                 }
-                if ('need_days' in rpl && rpl.need_days !== null && !RPL_NEED_DAYS.has(rpl.need_days)) {
-                    errors.push('rpl.need_days must be 7, 15 or 30, or null');
+                if ('need_days' in rpl && rpl.need_days !== null
+                    && !(Number.isInteger(rpl.need_days) && rpl.need_days >= 1 && rpl.need_days <= RPL_NEED_DAYS_MAX)) {
+                    errors.push(`rpl.need_days must be a whole number 1-${RPL_NEED_DAYS_MAX}, or null`);
                 }
                 if ('require_full_size' in rpl && typeof rpl.require_full_size !== 'boolean') {
                     errors.push('rpl.require_full_size must be a boolean');
