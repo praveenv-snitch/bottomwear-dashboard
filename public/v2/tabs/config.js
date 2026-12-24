@@ -27,7 +27,7 @@ import {
     LOCKED_SETTINGS, RUN_SETTINGS, SCOPE_DIMENSIONS, SIZE_WINDOW_KEYS, carryOverWarning,
     configDiff, depthLadder, dimensionsFromRun, exclusionLanes, policyGroups, resolveValue,
 } from '../components/runconfig.js';
-import { compareRules } from '../components/rplsim.js';
+import { compareRules, simulate } from '../components/rplsim.js';
 import { PHASES, Runner, buildDispatchBody, phaseIndex, recallToken, windowSelection }
     from '../components/runner.js';
 import { dedupe, parsePasted, pasteList, resolveNet, searchMultiSelect, segmented }
@@ -135,9 +135,17 @@ function rplBlock() {
         max_held: held === '' ? undefined : held,
         facility_minimum: s.facility_minimum !== false,
         pareto_pct: s.pareto_on === false ? null : (pct > 0 && pct <= 100 ? pct : 50),
-        need_days: String(s.need_days || '7').toUpperCase() === 'OFF' ? null : Number(s.need_days || 7),
+        need_days: needDays(s.need_days),
         require_full_size: s.require_full_size !== false,
     };
+}
+
+/** Need days from the text box: blank / "off" / 0 -> null (off); else a whole number clamped to 1-60. */
+function needDays(raw) {
+    const v = String(raw ?? '').trim().toLowerCase();
+    if (v === '' || v === 'off' || v === '0') return null;
+    const n = Math.round(Number(v));
+    return Number.isFinite(n) ? Math.min(Math.max(n, 1), 60) : 7;
 }
 
 /** The engine this run will use. The form's own field is authoritative. */
@@ -526,18 +534,51 @@ function simSettings() {
     };
 }
 
+let simOpen = false;   // collapsed by default; kept across re-renders until the user closes it
+
+const pct1 = (a, b) => (b ? `${Math.round(a / b * 1000) / 10}%` : '–');
+
+function simTable(head, rows, cls = '') {
+    const table = el('table', `cfg-table cfg-sim-table ${cls}`);
+    const tr = el('tr');
+    head.forEach((h) => tr.appendChild(el('th', null, h)));
+    table.appendChild(tr);
+    for (const r of rows) {
+        const row = el('tr', r.cls || '');
+        r.cells.forEach((v) => row.appendChild(el('td', null, v)));
+        table.appendChild(row);
+    }
+    return table;
+}
+
+function simBlock(title, ...children) {
+    const b = el('div', 'cfg-sim-block');
+    b.appendChild(el('div', 'cfg-sim-block-title', title));
+    children.forEach((c) => b.appendChild(c));
+    return b;
+}
+
 function simPanel(cat, rerender) {
-    const zone = el('section', 'cfg-zone cfg-zone-sim');
-    const head = el('div', 'cfg-settings-head');
-    head.appendChild(el('h3', 'cfg-zone-title', 'Replenishment estimate'));
+    const zone = el('details', 'cfg-zone cfg-zone-sim');
+    zone.open = simOpen;
+    zone.addEventListener('toggle', () => {
+        const was = simOpen;
+        simOpen = zone.open;
+        if (simOpen && !was) rerender();   // the closed panel only built its header line
+    });
+    const head = el('summary', 'cfg-sim-summary');
+    head.appendChild(el('span', 'cfg-zone-title', 'Simulator'));
+    const headline = el('span', 'cfg-sim-headline');
+    head.appendChild(headline);
     const watching = simRebuild && simRebuild.cat === cat && simRebuild.state === 'running';
     const refresh = el('button', 'cfg-policy-open', watching
-        ? `Rebuilding… ${Math.floor((Date.now() - simRebuild.started) / 1000)}s` : 'Refresh estimate data');
+        ? `Rebuilding… ${Math.floor((Date.now() - simRebuild.started) / 1000)}s` : 'Refresh data');
     refresh.type = 'button';
     refresh.disabled = Boolean(watching);
-    refresh.title = 'Rebuilds the estimate from live Snowflake, usually 2-4 minutes (longer when SNITCH_WH is '
-        + 'busy). It also rebuilds every 2 hours from 09:00 to 21:00. The panel updates by itself when done.';
-    refresh.addEventListener('click', async () => {
+    refresh.title = 'Rebuilds the simulator data from live Snowflake, usually 2-4 minutes (longer when SNITCH_WH '
+        + 'is busy). It also rebuilds every 2 hours from 09:00 to 21:00. The numbers update by themselves when done.';
+    refresh.addEventListener('click', async (ev) => {
+        ev.preventDefault();
         refresh.disabled = true;
         const r = await fetch('/api/trigger-rpl-sim', { method: 'POST' }).catch(() => null);
         if (r && r.status === 204) watchRebuild(cat, rerender);
@@ -546,82 +587,129 @@ function simPanel(cat, rerender) {
     head.appendChild(refresh);
     zone.appendChild(head);
 
-    if (simRebuild && simRebuild.cat === cat && simRebuild.state === 'failed') {
-        zone.appendChild(el('p', 'cfg-outcome cfg-outcome-warn',
-            'The rebuild failed; the estimate below is from the previous data. See the GitHub log.'));
-    }
     const entry = loadSim(cat, rerender);
     if (entry.state !== 'ready') {
-        zone.appendChild(el('p', 'cfg-help', entry.state === 'loading'
-            ? 'Loading estimate data…'
-            : `Estimate unavailable: ${entry.error}. It retries by itself; or use Refresh estimate data.`));
+        headline.textContent = entry.state === 'loading' ? 'loading…' : 'no data yet';
+        zone.appendChild(el('p', 'cfg-help', entry.state === 'loading' ? 'Loading simulator data…'
+            : `Simulator data unavailable: ${entry.error}. It retries by itself; or use Refresh data.`));
         return zone;
     }
     const data = entry.data;
     const settings = simSettings();
+    const built = data.built_at || data.as_of;
+    const when = built ? new Date(built).toLocaleString('en-IN', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }) : 'unknown';
+    // Closed: one simulation for the header line. Open: the comparison rows too (6 runs, ~0.5 s).
+    if (!zone.open) {
+        const r = simulate(data, settings);
+        headline.textContent = `${fmtInt(r.stores)} stores · ${fmtInt(r.options)} options · ${fmtInt(r.units)} units`
+            + `  ·  data ${built ? ago(built) : 'age unknown'}  ·  click to expand`;
+        return zone;
+    }
     const rows = compareRules(data, settings);
     const cur = rows[0].result;
+    headline.textContent = `${fmtInt(cur.stores)} stores · ${fmtInt(cur.options)} options · ${fmtInt(cur.units)} units`
+        + `  ·  data ${built ? ago(built) : 'age unknown'}`;
+    zone.appendChild(el('p', 'cfg-outcome cfg-outcome-warn',
+        `This is a simulation, not the run. Built from data as of ${when}${built ? ` (${ago(built)})` : ''}; the run `
+        + 're-reads live stock and sales, so its numbers may vary. Same engine rules, order, Unicommerce check and '
+        + 'Min 15 per building; on test data it was within 1% of the engine.'));
+    if (simRebuild && simRebuild.cat === cat && simRebuild.state === 'failed') {
+        zone.appendChild(el('p', 'cfg-outcome cfg-outcome-warn', 'The last rebuild failed; showing the previous data.'));
+    }
+    const unsupported = ['include', 'exclude'].flatMap((side) => Object.keys(settings[side] || {})
+        .filter((d) => !['branch_code', 'fit', 'sku_group'].includes(d)).map((d) => `${side} ${d.replace(/_/g, ' ')}`));
+    if (unsupported.length) {
+        zone.appendChild(el('p', 'cfg-help', `Not applied in the simulator: ${unsupported.join(', ')}. The run applies them.`));
+    }
 
+    // 1. Result
     const kpis = el('div', 'cfg-sim-kpis');
     const card = (label, value, sub) => {
         const k = el('div', 'kpi2');
         k.appendChild(el('div', 'kpi2-label', label));
         k.appendChild(el('div', 'kpi2-value', value));
-        if (sub) k.appendChild(el('div', 'kpi2-sub', sub));
+        k.appendChild(el('div', 'kpi2-sub', sub || ''));
         return k;
     };
-    kpis.appendChild(card('Units', fmtInt(cur.units), `${fmtInt(cur.candidates)} candidate options`));
-    kpis.appendChild(card('Options', fmtInt(cur.options), 'store × style'));
-    kpis.appendChild(card('Stores', fmtInt(cur.stores),
-        cur.stores ? `${fmtInt(Math.round(cur.units / cur.stores))} units / store` : ''));
-    const sizes = el('div', 'kpi2');
-    sizes.appendChild(el('div', 'kpi2-label', 'Units by size'));
-    const sz = el('div', 'cfg-sim-sizes');
-    data.sizes.forEach((s, i) => {
-        const c = el('span', 'cfg-sim-size');
-        c.appendChild(el('b', null, s));
-        c.appendChild(el('span', null, fmtInt(cur.bySize[i])));
-        sz.appendChild(c);
-    });
-    sizes.appendChild(sz);
-    kpis.appendChild(sizes);
-    zone.appendChild(kpis);
+    kpis.appendChild(card('STORES', fmtInt(cur.stores), `of ${fmtInt(Object.keys(data.stores).length)} in scope`));
+    kpis.appendChild(card('OPTIONS', fmtInt(cur.options), 'store × style'));
+    kpis.appendChild(card('STYLES', fmtInt(cur.styles), 'distinct'));
+    kpis.appendChild(card('UNITS', fmtInt(cur.units), `${fmtInt(cur.candidates)} options in the trigger`));
+    kpis.appendChild(card('UNITS / STORE', cur.stores ? fmtInt(Math.round(cur.units / cur.stores)) : '–'));
+    kpis.appendChild(card('UNITS / OPTION', cur.options ? (cur.units / cur.options).toFixed(1) : '–'));
+    zone.appendChild(simBlock('Result', kpis));
 
-    const removed = el('p', 'cfg-help cfg-sim-removed');
-    const bits = [];
-    if (settings.pareto_pct !== null) bits.push(`${fmtInt(cur.paretoOut)} options outside the top ${settings.pareto_pct}%`);
-    if (settings.need_days) bits.push(`+${fmtInt(cur.needAddedUnits)} units above the depth ratio from the ${settings.need_days}-day need`);
-    if (settings.require_full_size) bits.push(`${fmtInt(cur.notFullSize)} options dropped as not full size after replen`);
-    if (settings.facility_minimum) {
-        bits.push(`min 15: −${fmtInt(cur.facilityRemovedUnits)} / +${fmtInt(cur.facilityToppedUpUnits)} units`);
-    }
-    removed.textContent = bits.length ? bits.join(' · ') : 'No eligibility rule is on.';
-    zone.appendChild(removed);
+    // 2-3. Size and facility
+    const grid = el('div', 'cfg-sim-grid');
+    grid.appendChild(simBlock('Units by size', simTable(['Size', 'Units', 'Share'],
+        data.sizes.map((s, i) => ({ cells: [s, fmtInt(cur.bySize[i]), pct1(cur.bySize[i], cur.units)] })))));
+    const facs = Object.entries(cur.byFacility).sort((a, b) => b[1].units - a[1].units);
+    grid.appendChild(simBlock('Units by facility', simTable(['Facility', 'Units', 'Options', 'Stores', 'Share'],
+        facs.length ? facs.map(([f, v]) => ({ cells: [f, fmtInt(v.units), fmtInt(v.options), fmtInt(v.stores), pct1(v.units, cur.units)] }))
+            : [{ cells: ['–', '0', '0', '0', ''] }])));
+    zone.appendChild(grid);
 
-    const table = el('table', 'cfg-table cfg-sim-table');
-    const thead = el('tr');
-    for (const h of ['', 'Units', 'Options', 'Stores', 'vs current']) thead.appendChild(el('th', null, h));
-    table.appendChild(thead);
-    for (const row of rows) {
-        const tr = el('tr', row.id === 'current' ? 'cfg-sim-current' : '');
+    // 4. Rules
+    const ruleLabel = {
+        no_pareto: settings.pareto_pct !== null ? `Pareto top ${settings.pareto_pct}%` : 'Pareto (off)',
+        no_need: settings.need_days ? `Need ${settings.need_days} days` : 'Need days (off)',
+        no_full: settings.require_full_size ? 'Full size after replen' : 'Full size (off)',
+        no_min15: settings.facility_minimum ? `Min 15 per facility (${settings.facility_minimum_mode === 'REMOVE' ? 'remove' : 'top up'})` : 'Min 15 (off)',
+        none: 'Pareto, need days and full size all off',
+    };
+    const sign = (d) => (d > 0 ? `−${fmtInt(d)}` : d < 0 ? `+${fmtInt(-d)}` : '0');
+    const ruleRows = rows.slice(1).map((row) => {
         const r = row.result;
-        tr.appendChild(el('td', null, row.label));
-        tr.appendChild(el('td', null, fmtInt(r.units)));
-        tr.appendChild(el('td', null, fmtInt(r.options)));
-        tr.appendChild(el('td', null, fmtInt(r.stores)));
-        const d = r.units - cur.units;
-        tr.appendChild(el('td', d !== 0 ? 'cfg-sim-up' : '',
-            row.id === 'current' ? '' : (d > 0 ? `+${fmtInt(d)}` : d < 0 ? `−${fmtInt(-d)}` : '0')));
-        table.appendChild(tr);
-    }
-    zone.appendChild(table);
+        return { cls: row.id === 'none' ? 'cfg-sim-total' : '',
+                 cells: [ruleLabel[row.id] || row.label, sign(r.options - cur.options), sign(r.units - cur.units),
+                         sign(r.stores - cur.stores), `${fmtInt(r.units)} units`] };
+    });
+    // compareRules 'none' turns off the three eligibility rules; Min 15 is its own row.
+    const ruleNote = el('p', 'cfg-help', 'Each row: this run compared with the same run with only that rule off. '
+        + '− means the rule removes it, + means the rule adds it (need days can add units above the ratio). '
+        + `WMS live-stock check dropped ${fmtInt(cur.wmsDroppedOptions)} options (cannot be switched off). `
+        + `Min 15: ${fmtInt(cur.facilityRemovedUnits)} units trimmed, ${fmtInt(cur.facilityToppedUpUnits)} added by top-up.`);
+    zone.appendChild(simBlock('What each rule does',
+        simTable(['Rule', 'Options', 'Units', 'Stores', 'Run without it'], ruleRows), ruleNote));
 
-    const built = data.built_at || data.as_of;
-    const when = built ? new Date(built).toLocaleString('en-IN', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }) : 'unknown';
-    zone.appendChild(el('p', 'cfg-help',
-        `Data from ${when}${built ? ` (${ago(built)})` : ''}. Same engine rules, order, live Unicommerce check and `
-        + 'Min 15 per building as the run; measured within 1% of the engine. The run itself re-reads live data, '
-        + 'so stock that moved since then can shift it a little.'));
+    // 5. Estate before replen
+    const est = cur.estate;
+    if (est) {
+        const p = settings.pareto_pct;
+        const estRows = [
+            { cells: [p !== null ? `In the store's top ${p}% by L30 units` : 'Sold in the last 30 days', fmtInt(est.inTop), pct1(est.inTop, est.options)] },
+            { cells: [p !== null ? `Outside the top ${p}%` : '—', fmtInt(est.outTop), pct1(est.outTop, est.options)] },
+            { cells: ['No L30 sales', fmtInt(est.noSales), pct1(est.noSales, est.options)] },
+            { cls: 'cfg-sim-total', cells: ['Full size (≥3 of S/M/L/XL and ≥4 sizes)', fmtInt(est.full), pct1(est.full, est.options)] },
+            { cells: ['Cut size', fmtInt(est.cut), pct1(est.cut, est.options)] },
+            { cells: [p !== null ? `Cut and in the top ${p}%` : 'Cut and sold', fmtInt(est.cutInTop), pct1(est.cutInTop, est.cut)] },
+        ];
+        zone.appendChild(simBlock(`Store estate before replen (${fmtInt(est.options)} store × style with stock, ${fmtInt(est.stores)} stores)`,
+            simTable(['', 'Options', 'Share'], estRows)));
+    }
+
+    // 6. What happens to the cut options in the trigger
+    const o = cur.outcome;
+    const trig = cur.candidates;
+    zone.appendChild(simBlock(`Cut options in the replen trigger (${fmtInt(trig)}: held 1–${settings.max_held ?? 'any'}, sold at the store, fit need > 0)`,
+        simTable(['', 'Options', 'Share'], [
+            { cells: ['Could become full size with today\'s warehouse stock (before pareto, if first in queue)', fmtInt(cur.couldFull), pct1(cur.couldFull, trig)] },
+            { cls: 'cfg-sim-current', cells: ['Will become full size with these settings', fmtInt(cur.willFull), pct1(cur.willFull, trig)] },
+            { cells: ['Replenished', fmtInt(o.sent), pct1(o.sent, trig)] },
+            { cells: ['Not sent: outside pareto', fmtInt(o.pareto), pct1(o.pareto, trig)] },
+            { cells: ['Not sent: no warehouse stock for a full set', fmtInt(o.no_stock), pct1(o.no_stock, trig)] },
+            { cells: ['Not sent: stock taken by a higher-priority store', fmtInt(o.taken), pct1(o.taken, trig)] },
+            { cells: ['Not sent: Unicommerce live stock short', fmtInt(o.wms), pct1(o.wms, trig)] },
+            { cells: ['Not sent: trimmed by Min 15', fmtInt(o.min15), pct1(o.min15, trig)] },
+        ])));
+
+    // 7. Top stores
+    const top = [...cur.perStore].sort((a, b) => b[1].units - a[1].units).slice(0, 10);
+    if (top.length) {
+        zone.appendChild(simBlock('Top 10 stores by units', simTable(['Store', 'Zone', 'Options', 'Units', 'Become full size'],
+            top.map(([b, v]) => ({ cells: [`${(data.stores[b] || {}).name || b} (${b})`, (data.stores[b] || {}).zone || '',
+                                          fmtInt(v.options), fmtInt(v.units), fmtInt(v.fullGain)] })))));
+    }
     return zone;
 }
 
