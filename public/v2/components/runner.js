@@ -191,6 +191,9 @@ export function buildDispatchBody({ category, snapshotHash, inputMode = 'SNAPSHO
             : (Array.isArray(rpl.excluded_windows) ? rpl.excluded_windows : []);
         if (excluded.length) block.excluded_windows = excluded;
         if (typeof rpl.facility_minimum === 'boolean') block.facility_minimum = rpl.facility_minimum;
+        // Eligibility rules: null is "off for this run", so it is sent, not omitted.
+        for (const key of ['pareto_pct', 'need_days']) if (rpl[key] !== undefined) block[key] = rpl[key];
+        if (typeof rpl.require_full_size === 'boolean') block.require_full_size = rpl.require_full_size;
         if (Object.keys(block).length) body.rpl = block;
     }
     if (freshnessVerified) body.freshness_verified = true;
