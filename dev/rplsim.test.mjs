@@ -50,3 +50,22 @@ test('a simulation is fast enough to run on every toggle', () => {
     for (let i = 0; i < 200; i += 1) simulate(data, { pareto_pct: 50, need_days: 7, require_full_size: true });
     assert.ok(performance.now() - t0 < 2000);
 });
+
+test('facility split and outcomes reconcile with the totals', () => {
+    for (const c of cases) {
+        const r = simulate(data, c.settings);
+        const fac = Object.values(r.byFacility).reduce((a, f) => a + f.units, 0);
+        assert.equal(fac, r.units, JSON.stringify(c.settings));
+        const o = r.outcome;
+        assert.equal(o.sent + o.pareto + o.no_stock + o.taken + o.wms + o.min15, r.candidates);
+        assert.equal(o.sent, r.options);
+        assert.ok(r.willFull <= r.options && r.couldFull <= r.candidates);
+    }
+});
+
+test('estate counts split every store x style once', () => {
+    const e = simulate(data, { pareto_pct: 50, need_days: 7, require_full_size: true }).estate;
+    assert.equal(e.inTop + e.outTop + e.noSales, e.options);
+    assert.equal(e.full + e.cut, e.options);
+    assert.ok(e.options >= data.cand.b.length);
+});
