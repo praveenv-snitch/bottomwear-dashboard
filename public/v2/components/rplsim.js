@@ -150,6 +150,8 @@ export function simulate(raw, settings) {
     const zones = Object.keys(data.zones);
 
     const counts = { trigger: 0, pareto_out: 0 };
+    const startLedger = new Map([...ledger].map(([k, q]) => [k, q.slice()]));
+    const triggered = [];   // [row, passedPareto]
     const fullSizeRejects = new Set();
     const committed = [];
     for (let r = 0; r < n; r += 1) {
@@ -162,8 +164,10 @@ export function simulate(raw, settings) {
         counts.trigger += 1;
         if (pct !== null && !(c.pp[r] < pct && c.l30[r] > 0)) {
             counts.pareto_out += 1;
+            triggered.push([r, false]);
             continue;
         }
+        triggered.push([r, true]);
         const zone = (data.stores[b] || {}).zone;
         const others = s.allow_cross_zone ? zones.filter((z) => z !== zone) : [];
         const ownFirst = [zone, ...others];
@@ -208,10 +212,61 @@ export function simulate(raw, settings) {
         }
     }
 
+    const loopRows = new Set(committed.map((o) => o.r));
     const post = enrich(data, committed, ledger, s, windowsAll);
+    const finalRows = new Map(committed.map((o) => [o.r, o]));
+
+    // Per triggered option: what happened, and whether today's warehouse stock COULD make it full
+    // size if it were first in the queue (same rules and caps, no competition from other stores).
+    const outcome = { sent: 0, pareto: 0, no_stock: 0, taken: 0, wms: 0, min15: 0 };
+    let couldFull = 0;
+    let willFull = 0;
+    const fullGain = new Map();
+    for (const [r, passed] of triggered) {
+        const b = c.b[r];
+        const sku = data.skus[c.k[r]];
+        const fit = data.fits[c.f[r]];
+        const zone = (data.stores[b] || {}).zone;
+        const whs = s.allow_cross_zone ? [zone, ...zones.filter((z) => z !== zone)] : [zone];
+        const avail = new Array(nz).fill(0);
+        for (const w of whs) {
+            const q = startLedger.get(`${sku}|${w}`);
+            if (q) for (let i = 0; i < nz; i += 1) avail[i] += q[i];
+        }
+        const ladder = data.rules.depth_fallback[String(c.d[r])] || [c.d[r]];
+        const o2 = { needTotal: needUnits(c.l30[r], s.need_days || null), requireFullSize: true,
+                     fullSizeRejects: new Set(), row: r };
+        const possible = ladder.some((d) => {
+            const tg = data.targets[`${b}|${fit}|${d}`];
+            return tg && topupCurve(c.held[r], avail, tg, windowsAll, d, o2, data);
+        });
+        if (possible) couldFull += 1;
+        const fin = finalRows.get(r);
+        if (fin) {
+            outcome.sent += 1;
+            if (isFullSize(fin.send.map((q, i) => q + c.held[r][i]), data)) {
+                willFull += 1;
+                fullGain.set(b, (fullGain.get(b) || 0) + 1);
+            }
+        } else if (!passed) outcome.pareto += 1;
+        else if (post.blockedRows.has(r)) outcome.wms += 1;
+        else if (loopRows.has(r)) outcome.min15 += 1;
+        else if (possible) outcome.taken += 1;
+        else outcome.no_stock += 1;
+    }
+
+    const byFacility = {};
+    for (const l of post.lines) {
+        const f = byFacility[l.f] || (byFacility[l.f] = { units: 0, options: new Set(), stores: new Set() });
+        f.units += l.q;
+        f.options.add(l.oi);
+        f.stores.add(l.b);
+    }
+    for (const f of Object.values(byFacility)) { f.options = f.options.size; f.stores = f.stores.size; }
 
     const bySize = new Array(nz).fill(0);
     const stores = new Set();
+    const styles = new Set();
     const perStore = new Map();
     let units = 0;
     let needAdd = 0;
@@ -221,13 +276,15 @@ export function simulate(raw, settings) {
         units += t;
         needAdd += o.needAdd;
         stores.add(o.b);
-        const ps = perStore.get(o.b) || { options: 0, units: 0 };
+        styles.add(o.sku);
+        const ps = perStore.get(o.b) || { options: 0, units: 0, fullGain: fullGain.get(o.b) || 0 };
         ps.options += 1;
         ps.units += t;
         perStore.set(o.b, ps);
     }
     return {
-        units, options: committed.length, stores: stores.size, bySize,
+        units, options: committed.length, stores: stores.size, styles: styles.size, bySize, byFacility,
+        outcome, couldFull, willFull, estate: estateStats(data, s),
         candidates: counts.trigger, paretoOut: counts.pareto_out,
         notFullSize: fullSizeRejects.size, needAddedUnits: needAdd,
         wmsDroppedOptions: post.wmsDropped, facilityRemovedUnits: post.trimmed, facilityToppedUpUnits: post.toppedUp,
@@ -244,6 +301,8 @@ export function compareRules(data, settings) {
         { id: 'no_need', label: 'Without need days', result: simulate(data, { ...settings, need_days: null }) },
         { id: 'no_full', label: 'Without full-size check',
           result: simulate(data, { ...settings, require_full_size: false }) },
+        { id: 'no_min15', label: 'Without Min 15 per facility',
+          result: simulate(data, { ...settings, facility_minimum: false }) },
         { id: 'none', label: 'None of the three', result: simulate(data, { ...settings, ...off }) },
     ];
 }
@@ -399,6 +458,8 @@ function enrich(data, committed, catalogue, s, windowsAll) {
 
     // Restate every option from the lines that survived; drop what no longer covers a window.
     const out = [];
+    const out0 = committed.slice();
+    const keptOi = new Set();
     committed.forEach((o, oi) => {
         if (blocked.has(oi)) return;
         const sent = new Array(nz).fill(0);
@@ -411,9 +472,42 @@ function enrich(data, committed, catalogue, s, windowsAll) {
                 .some((w) => data._windowIdx[w].every((i) => p[i] >= 1));
             if (!ok) return;
         }
+        keptOi.add(oi);
         out.push({ ...o, send: sent });
     });
     committed.length = 0;
     committed.push(...out);
-    return { wmsDropped: blocked.size, trimmed, toppedUp };
+    return { wmsDropped: blocked.size, trimmed, toppedUp,
+             blockedRows: new Set([...blocked].map((oi) => out0[oi].r)),
+             lines: lines.filter((l) => l.keep && !blocked.has(l.oi) && keptOi.has(l.oi)) };
+}
+
+/** Before replen, over every in-scope store x style holding stock: pareto position and size health. */
+export function estateStats(data, s) {
+    const e = data.estate;
+    if (!e) return null;
+    const inc = (s && s.include) || {};
+    const exc = (s && s.exclude) || {};
+    const incB = asSet(inc.branch_code), excB = asSet(exc.branch_code);
+    const incF = asSet(inc.fit), excF = asSet(exc.fit);
+    const incK = asSet(inc.sku_group), excK = asSet(exc.sku_group);
+    const pct = s && s.pareto_pct !== null && s.pareto_pct !== undefined ? Number(s.pareto_pct) : null;
+    const out = { options: 0, stores: new Set(), inTop: 0, outTop: 0, noSales: 0, full: 0, cut: 0,
+                  fullInTop: 0, cutInTop: 0 };
+    for (let r = 0; r < e.b.length; r += 1) {
+        const b = e.b[r];
+        const fit = data.fits[e.f[r]];
+        const sku = data.skus[e.k[r]];
+        if ((incB && !incB.has(b)) || (excB && excB.has(b)) || (incF && !incF.has(fit)) || (excF && excF.has(fit))
+            || (incK && !incK.has(sku)) || (excK && excK.has(sku))) continue;
+        out.options += 1;
+        out.stores.add(b);
+        const top = e.sold[r] && (pct === null || e.pp[r] < pct);
+        if (!e.sold[r]) out.noSales += 1;
+        else if (top) out.inTop += 1;
+        else out.outTop += 1;
+        if (e.full[r]) { out.full += 1; if (top) out.fullInTop += 1; } else { out.cut += 1; if (top) out.cutInTop += 1; }
+    }
+    out.stores = out.stores.size;
+    return out;
 }
