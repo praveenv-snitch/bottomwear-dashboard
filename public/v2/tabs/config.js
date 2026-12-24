@@ -27,6 +27,7 @@ import {
     LOCKED_SETTINGS, RUN_SETTINGS, SCOPE_DIMENSIONS, SIZE_WINDOW_KEYS, carryOverWarning,
     configDiff, depthLadder, dimensionsFromRun, exclusionLanes, policyGroups, resolveValue,
 } from '../components/runconfig.js';
+import { compareRules } from '../components/rplsim.js';
 import { PHASES, Runner, buildDispatchBody, phaseIndex, recallToken, windowSelection }
     from '../components/runner.js';
 import { dedupe, parsePasted, pasteList, resolveNet, searchMultiSelect, segmented }
@@ -128,9 +129,14 @@ function rplBlock() {
     // `excluded_windows` is deliberately NOT sent from here any more. The size-window
     // picker in "What this run covers" owns the selection for both engines, and
     // buildDispatchBody derives RPL's denylist from it -- see windowSelection().
+    const s = draft.settings;
+    const pct = Number(String(s.pareto_pct ?? '').trim());
     return {
         max_held: held === '' ? undefined : held,
-        facility_minimum: draft.settings.facility_minimum !== false,
+        facility_minimum: s.facility_minimum !== false,
+        pareto_pct: s.pareto_on === false ? null : (pct > 0 && pct <= 100 ? pct : 50),
+        need_days: String(s.need_days || '7').toUpperCase() === 'OFF' ? null : Number(s.need_days || 7),
+        require_full_size: s.require_full_size !== false,
     };
 }
 
@@ -310,6 +316,7 @@ function renderZones(root, config, rules, dimensions, rerender, state, cat, stor
     // two-column layout quietly undid that, and IST showed three lanes it cannot read.
     if (engineOf() !== 'IST') section.appendChild(exclusionBlock(dimensions, rerender));
     section.appendChild(settingsRow(rerender, rules));
+    if (engineOf() === 'RPL') section.appendChild(simPanel(cat, rerender));
 }
 
 /**
@@ -418,7 +425,7 @@ function settingsRow(rerender, rules) {
                 rerender();
             });
             cell.appendChild(input);
-            if (disabled) cell.appendChild(el('span', 'cfg-dim-reason', 'needs delivery filter'));
+            if (disabled) cell.appendChild(el('span', 'cfg-dim-reason', setting.dimReason || 'needs delivery filter'));
         }
         row.appendChild(cell);
     }
@@ -430,6 +437,141 @@ function settingsRow(rerender, rules) {
             + 'the governed policy only.'));
     }
     zone.appendChild(row);
+    return zone;
+}
+
+/* ── RPL estimate ─────────────────────────────────────────────────────────── */
+
+// rpl_sim/<cat>.json.gz, written by bottomwear-engine/export_rpl_sim.py every morning and on
+// demand. Fetched once per category and kept; the estimate is recomputed from it on every
+// change to the form, in the browser, so it is instant.
+const simCache = new Map();
+
+function loadSim(cat, rerender) {
+    const hit = simCache.get(cat);
+    if (hit) return hit;
+    const entry = { state: 'loading', data: null, error: null };
+    simCache.set(cat, entry);
+    fetch(`/api/rpl-sim/${cat}`, { cache: 'no-cache' })
+        .then(async (r) => {
+            if (!r.ok) throw new Error(r.status === 404 ? 'no estimate data yet' : `HTTP ${r.status}`);
+            entry.data = await r.json();
+            entry.state = 'ready';
+        })
+        .catch((err) => { entry.state = 'error'; entry.error = err.message; })
+        .finally(() => rerender());
+    return entry;
+}
+
+/** The simulator's settings, read off the SAME dispatch body the Run button sends. */
+function simSettings() {
+    const body = buildDispatchBody({
+        category: (currentRecord && currentRecord.category) || 'jeans', snapshotHash: '',
+        settings: draft.settings, scope: draft.scope, allocationType: 'RPL', rpl: rplBlock(),
+    });
+    const rpl = body.rpl || {};
+    const held = rpl.max_held;
+    return {
+        pareto_pct: rpl.pareto_pct ?? null,
+        need_days: rpl.need_days ?? null,
+        require_full_size: rpl.require_full_size !== false,
+        max_held: held === undefined ? 18 : (String(held).toLowerCase() === 'none' ? null : Number(held)),
+        excluded_windows: rpl.excluded_windows || [],
+        facility_minimum: rpl.facility_minimum !== false,
+        facility_minimum_mode: body.config.facility_minimum_mode || 'TOPUP',
+        allow_cross_zone: body.config.allow_cross_zone === true,
+        exclude_sale_stock: body.config.exclude_sale_stock === true,
+        include: body.config.include || {},
+        exclude: body.config.exclude || {},
+    };
+}
+
+function simPanel(cat, rerender) {
+    const zone = el('section', 'cfg-zone cfg-zone-sim');
+    const head = el('div', 'cfg-settings-head');
+    head.appendChild(el('h3', 'cfg-zone-title', 'Replenishment estimate'));
+    const refresh = el('button', 'cfg-policy-open', 'Refresh estimate data');
+    refresh.type = 'button';
+    refresh.title = 'Rebuilds the estimate inputs from live Snowflake (about 5 minutes). '
+        + 'They are also rebuilt every morning at 09:00.';
+    refresh.addEventListener('click', async () => {
+        refresh.disabled = true;
+        const r = await fetch('/api/trigger-rpl-sim', { method: 'POST' }).catch(() => null);
+        refresh.textContent = r && r.status === 204 ? 'Rebuilding… reload in ~5 min' : 'Could not start';
+    });
+    head.appendChild(refresh);
+    zone.appendChild(head);
+
+    const entry = loadSim(cat, rerender);
+    if (entry.state !== 'ready') {
+        zone.appendChild(el('p', 'cfg-help', entry.state === 'loading'
+            ? 'Loading estimate data…'
+            : `Estimate unavailable: ${entry.error}. Use Refresh estimate data.`));
+        return zone;
+    }
+    const data = entry.data;
+    const settings = simSettings();
+    const rows = compareRules(data, settings);
+    const cur = rows[0].result;
+
+    const kpis = el('div', 'cfg-sim-kpis');
+    const card = (label, value, sub) => {
+        const k = el('div', 'kpi2');
+        k.appendChild(el('div', 'kpi2-label', label));
+        k.appendChild(el('div', 'kpi2-value', value));
+        if (sub) k.appendChild(el('div', 'kpi2-sub', sub));
+        return k;
+    };
+    kpis.appendChild(card('Units', fmtInt(cur.units), `${fmtInt(cur.candidates)} candidate options`));
+    kpis.appendChild(card('Options', fmtInt(cur.options), 'store × style'));
+    kpis.appendChild(card('Stores', fmtInt(cur.stores),
+        cur.stores ? `${fmtInt(Math.round(cur.units / cur.stores))} units / store` : ''));
+    const sizes = el('div', 'kpi2');
+    sizes.appendChild(el('div', 'kpi2-label', 'Units by size'));
+    const sz = el('div', 'cfg-sim-sizes');
+    data.sizes.forEach((s, i) => {
+        const c = el('span', 'cfg-sim-size');
+        c.appendChild(el('b', null, s));
+        c.appendChild(el('span', null, fmtInt(cur.bySize[i])));
+        sz.appendChild(c);
+    });
+    sizes.appendChild(sz);
+    kpis.appendChild(sizes);
+    zone.appendChild(kpis);
+
+    const removed = el('p', 'cfg-help cfg-sim-removed');
+    const bits = [];
+    if (settings.pareto_pct !== null) bits.push(`${fmtInt(cur.paretoOut)} options outside the top ${settings.pareto_pct}%`);
+    if (settings.need_days) bits.push(`${fmtInt(cur.needCapUnits)} units held back by the ${settings.need_days}-day need`);
+    if (settings.require_full_size) bits.push(`${fmtInt(cur.notFullSize)} options dropped as not full size after replen`);
+    if (settings.facility_minimum) {
+        bits.push(`min 15: −${fmtInt(cur.facilityRemovedUnits)} / +${fmtInt(cur.facilityToppedUpUnits)} units`);
+    }
+    removed.textContent = bits.length ? bits.join(' · ') : 'No eligibility rule is on.';
+    zone.appendChild(removed);
+
+    const table = el('table', 'cfg-table cfg-sim-table');
+    const thead = el('tr');
+    for (const h of ['', 'Units', 'Options', 'Stores', 'vs current']) thead.appendChild(el('th', null, h));
+    table.appendChild(thead);
+    for (const row of rows) {
+        const tr = el('tr', row.id === 'current' ? 'cfg-sim-current' : '');
+        const r = row.result;
+        tr.appendChild(el('td', null, row.label));
+        tr.appendChild(el('td', null, fmtInt(r.units)));
+        tr.appendChild(el('td', null, fmtInt(r.options)));
+        tr.appendChild(el('td', null, fmtInt(r.stores)));
+        const d = r.units - cur.units;
+        tr.appendChild(el('td', d > 0 ? 'cfg-sim-up' : '', row.id === 'current' ? '' : (d > 0 ? `+${fmtInt(d)}` : '0')));
+        table.appendChild(tr);
+    }
+    zone.appendChild(table);
+
+    const asOf = String(data.as_of || data.built_at || '').slice(0, 16).replace('T', ' ');
+    zone.appendChild(el('p', 'cfg-help',
+        `Estimate from data built ${asOf || 'unknown'}. Same engine rules and order as the run; it does not `
+        + 'replay the live Unicommerce check, and applies Min 15 per store × zone rather than per building, '
+        + 'so the run can differ by a few %.'));
     return zone;
 }
 
