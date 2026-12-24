@@ -446,11 +446,18 @@ function settingsRow(rerender, rules) {
 // demand. Fetched once per category and kept; the estimate is recomputed from it on every
 // change to the form, in the browser, so it is instant.
 const simCache = new Map();
+const SIM_RETRY_MS = 20000;
+const SIM_POLL_MS = 10000;
+let simRebuild = null;   // { started, timer, state, cat } while a rebuild is being watched
 
-function loadSim(cat, rerender) {
+// A failed or empty fetch is NOT cached for good: it was, and a panel opened before the first
+// build said "unavailable" for ever, even after the data landed. It now retries on the next
+// render after SIM_RETRY_MS, and a finished rebuild drops the cache and refetches.
+function loadSim(cat, rerender, force = false) {
     const hit = simCache.get(cat);
-    if (hit) return hit;
-    const entry = { state: 'loading', data: null, error: null };
+    if (hit && !force && (hit.state !== 'error' || Date.now() - hit.at < SIM_RETRY_MS)) return hit;
+    const entry = { state: 'loading', data: hit && hit.data, error: null, at: Date.now() };
+    if (entry.data) entry.state = 'ready';   // keep showing the previous data while refetching
     simCache.set(cat, entry);
     fetch(`/api/rpl-sim/${cat}`, { cache: 'no-cache' })
         .then(async (r) => {
@@ -458,9 +465,42 @@ function loadSim(cat, rerender) {
             entry.data = await r.json();
             entry.state = 'ready';
         })
-        .catch((err) => { entry.state = 'error'; entry.error = err.message; })
+        .catch((err) => {
+            entry.at = Date.now();
+            if (!entry.data) { entry.state = 'error'; entry.error = err.message; }
+        })
         .finally(() => rerender());
     return entry;
+}
+
+/** Watch the rebuild workflow; when it succeeds, refetch and re-render on its own. */
+function watchRebuild(cat, rerender) {
+    if (simRebuild && simRebuild.timer) clearInterval(simRebuild.timer);
+    simRebuild = { started: Date.now(), state: 'running', cat, timer: null };
+    const tick = async () => {
+        let run = null;
+        try {
+            const r = await fetch('/api/rpl-sim-status', { cache: 'no-store' });
+            run = r.ok ? await r.json() : null;
+        } catch { run = null; }
+        const fresh = run && run.created_at && Date.parse(run.created_at) >= simRebuild.started - 60000;
+        if (fresh && run.status === 'completed') {
+            clearInterval(simRebuild.timer);
+            simRebuild.state = run.conclusion === 'success' ? 'done' : 'failed';
+            simRebuild.url = run.html_url;
+            if (simRebuild.state === 'done') loadSim(cat, rerender, true);
+        }
+        rerender();
+    };
+    simRebuild.timer = setInterval(tick, SIM_POLL_MS);
+    tick();
+}
+
+function ago(iso) {
+    const t = Date.parse(iso || '');
+    if (!Number.isFinite(t)) return '';
+    const m = Math.round((Date.now() - t) / 60000);
+    return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.floor(m / 60)} h ${m % 60} min ago`;
 }
 
 /** The simulator's settings, read off the SAME dispatch body the Run button sends. */
@@ -490,23 +530,31 @@ function simPanel(cat, rerender) {
     const zone = el('section', 'cfg-zone cfg-zone-sim');
     const head = el('div', 'cfg-settings-head');
     head.appendChild(el('h3', 'cfg-zone-title', 'Replenishment estimate'));
-    const refresh = el('button', 'cfg-policy-open', 'Refresh estimate data');
+    const watching = simRebuild && simRebuild.cat === cat && simRebuild.state === 'running';
+    const refresh = el('button', 'cfg-policy-open', watching
+        ? `Rebuilding… ${Math.floor((Date.now() - simRebuild.started) / 1000)}s` : 'Refresh estimate data');
     refresh.type = 'button';
-    refresh.title = 'Rebuilds the estimate inputs from live Snowflake (about 5 minutes). '
-        + 'They are also rebuilt every morning at 09:00.';
+    refresh.disabled = Boolean(watching);
+    refresh.title = 'Rebuilds the estimate from live Snowflake, usually 2-4 minutes (longer when SNITCH_WH is '
+        + 'busy). It also rebuilds every 2 hours from 09:00 to 21:00. The panel updates by itself when done.';
     refresh.addEventListener('click', async () => {
         refresh.disabled = true;
         const r = await fetch('/api/trigger-rpl-sim', { method: 'POST' }).catch(() => null);
-        refresh.textContent = r && r.status === 204 ? 'Rebuilding… reload in ~5 min' : 'Could not start';
+        if (r && r.status === 204) watchRebuild(cat, rerender);
+        else refresh.textContent = 'Could not start';
     });
     head.appendChild(refresh);
     zone.appendChild(head);
 
+    if (simRebuild && simRebuild.cat === cat && simRebuild.state === 'failed') {
+        zone.appendChild(el('p', 'cfg-outcome cfg-outcome-warn',
+            'The rebuild failed; the estimate below is from the previous data. See the GitHub log.'));
+    }
     const entry = loadSim(cat, rerender);
     if (entry.state !== 'ready') {
         zone.appendChild(el('p', 'cfg-help', entry.state === 'loading'
             ? 'Loading estimate data…'
-            : `Estimate unavailable: ${entry.error}. Use Refresh estimate data.`));
+            : `Estimate unavailable: ${entry.error}. It retries by itself; or use Refresh estimate data.`));
         return zone;
     }
     const data = entry.data;
@@ -542,7 +590,7 @@ function simPanel(cat, rerender) {
     const removed = el('p', 'cfg-help cfg-sim-removed');
     const bits = [];
     if (settings.pareto_pct !== null) bits.push(`${fmtInt(cur.paretoOut)} options outside the top ${settings.pareto_pct}%`);
-    if (settings.need_days) bits.push(`${fmtInt(cur.needCapUnits)} units held back by the ${settings.need_days}-day need`);
+    if (settings.need_days) bits.push(`+${fmtInt(cur.needAddedUnits)} units above the depth ratio from the ${settings.need_days}-day need`);
     if (settings.require_full_size) bits.push(`${fmtInt(cur.notFullSize)} options dropped as not full size after replen`);
     if (settings.facility_minimum) {
         bits.push(`min 15: −${fmtInt(cur.facilityRemovedUnits)} / +${fmtInt(cur.facilityToppedUpUnits)} units`);
@@ -562,16 +610,18 @@ function simPanel(cat, rerender) {
         tr.appendChild(el('td', null, fmtInt(r.options)));
         tr.appendChild(el('td', null, fmtInt(r.stores)));
         const d = r.units - cur.units;
-        tr.appendChild(el('td', d > 0 ? 'cfg-sim-up' : '', row.id === 'current' ? '' : (d > 0 ? `+${fmtInt(d)}` : '0')));
+        tr.appendChild(el('td', d !== 0 ? 'cfg-sim-up' : '',
+            row.id === 'current' ? '' : (d > 0 ? `+${fmtInt(d)}` : d < 0 ? `−${fmtInt(-d)}` : '0')));
         table.appendChild(tr);
     }
     zone.appendChild(table);
 
-    const asOf = String(data.as_of || data.built_at || '').slice(0, 16).replace('T', ' ');
+    const built = data.built_at || data.as_of;
+    const when = built ? new Date(built).toLocaleString('en-IN', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' }) : 'unknown';
     zone.appendChild(el('p', 'cfg-help',
-        `Estimate from data built ${asOf || 'unknown'}. Same engine rules and order as the run; it does not `
-        + 'replay the live Unicommerce check, and applies Min 15 per store × zone rather than per building, '
-        + 'so the run can differ by a few %.'));
+        `Data from ${when}${built ? ` (${ago(built)})` : ''}. Same engine rules, order, live Unicommerce check and `
+        + 'Min 15 per building as the run; measured within 1% of the engine. The run itself re-reads live data, '
+        + 'so stock that moved since then can shift it a little.'));
     return zone;
 }
 
