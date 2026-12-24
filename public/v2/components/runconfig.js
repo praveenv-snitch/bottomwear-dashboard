@@ -195,6 +195,35 @@ export const RUN_SETTINGS = [
             + 'is not topped up. "none" removes the bar.',
         rpl: true,
     },
+    // The RPL eligibility rules (engine 2026-12-23), all ON by default. Each travels in the
+    // `rpl` block; switching one off sends null, so the run record says it was off.
+    {
+        key: 'pareto_on', label: 'Pareto (L30)', type: 'bool', fallback: true, engines: ['RPL'],
+        help: 'Only styles in the store\'s top % of the category by last-30-day units sold are '
+            + 'topped up. The style that crosses the line is included.',
+        rpl: true,
+    },
+    {
+        key: 'pareto_pct', label: 'Top %', type: 'text', fallback: '50', engines: ['RPL'], placeholder: '50',
+        disabledWhen: (s) => s.pareto_on === false, dimReason: 'needs Pareto',
+        help: 'Cumulative share of the store\'s category L30 units, 1-100.',
+        rpl: true,
+    },
+    {
+        key: 'need_days', label: 'Need days', type: 'select', fallback: '7', engines: ['RPL'],
+        options: [{ value: '7', label: '7 days' }, { value: '15', label: '15 days' },
+                  { value: '30', label: '30 days' }, { value: 'OFF', label: 'Off' }],
+        help: 'Units per size never exceed this many days of the style\'s L30 rate of sale '
+            + '(L30 / 30 x days, split by the size curve) less what the store holds.',
+        rpl: true,
+    },
+    {
+        key: 'require_full_size', label: 'Full size after replen', type: 'bool', fallback: true,
+        engines: ['RPL'],
+        help: 'Store stock + JIT + replen must have >= 3 of S/M/L/XL and >= 4 sizes, '
+            + 'otherwise the style is not sent at all.',
+        rpl: true,
+    },
     //: `excluded_windows` was a free-text RPL-only field here until 2026-12-02. It is now
     //: the "Size windows" picker in "What this run covers", because on 2026-12-01 FRESH
     //: gained the same concept (`RunConfig.included_windows`) and two controls for one
