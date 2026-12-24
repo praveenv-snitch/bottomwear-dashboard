@@ -338,6 +338,174 @@
  {
   "settings": {
    "pareto_pct": null,
+   "need_days": 12,
+   "require_full_size": false,
+   "allow_cross_zone": false,
+   "facility_minimum": false,
+   "max_held": 18
+  },
+  "units": 42,
+  "options": 3,
+  "gates_ok": true,
+  "by_size": [
+   3,
+   7,
+   8,
+   17,
+   4,
+   3
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": null,
+   "need_days": 12,
+   "require_full_size": false,
+   "allow_cross_zone": false,
+   "facility_minimum": true,
+   "max_held": 18
+  },
+  "units": 42,
+  "options": 3,
+  "gates_ok": true,
+  "by_size": [
+   3,
+   7,
+   8,
+   17,
+   4,
+   3
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": null,
+   "need_days": 12,
+   "require_full_size": false,
+   "allow_cross_zone": true,
+   "facility_minimum": false,
+   "max_held": 18
+  },
+  "units": 82,
+  "options": 6,
+  "gates_ok": true,
+  "by_size": [
+   6,
+   16,
+   17,
+   29,
+   8,
+   6
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": null,
+   "need_days": 12,
+   "require_full_size": false,
+   "allow_cross_zone": true,
+   "facility_minimum": true,
+   "max_held": 18
+  },
+  "units": 82,
+  "options": 6,
+  "gates_ok": true,
+  "by_size": [
+   6,
+   16,
+   17,
+   29,
+   8,
+   6
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": null,
+   "need_days": 12,
+   "require_full_size": true,
+   "allow_cross_zone": false,
+   "facility_minimum": false,
+   "max_held": 18
+  },
+  "units": 42,
+  "options": 3,
+  "gates_ok": true,
+  "by_size": [
+   3,
+   7,
+   8,
+   17,
+   4,
+   3
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": null,
+   "need_days": 12,
+   "require_full_size": true,
+   "allow_cross_zone": false,
+   "facility_minimum": true,
+   "max_held": 18
+  },
+  "units": 42,
+  "options": 3,
+  "gates_ok": true,
+  "by_size": [
+   3,
+   7,
+   8,
+   17,
+   4,
+   3
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": null,
+   "need_days": 12,
+   "require_full_size": true,
+   "allow_cross_zone": true,
+   "facility_minimum": false,
+   "max_held": 18
+  },
+  "units": 82,
+  "options": 6,
+  "gates_ok": true,
+  "by_size": [
+   6,
+   16,
+   17,
+   29,
+   8,
+   6
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": null,
+   "need_days": 12,
+   "require_full_size": true,
+   "allow_cross_zone": true,
+   "facility_minimum": true,
+   "max_held": 18
+  },
+  "units": 82,
+  "options": 6,
+  "gates_ok": true,
+  "by_size": [
+   6,
+   16,
+   17,
+   29,
+   8,
+   6
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": null,
    "need_days": 30,
    "require_full_size": false,
    "allow_cross_zone": false,
@@ -822,6 +990,174 @@
   "settings": {
    "pareto_pct": 50,
    "need_days": 7,
+   "require_full_size": true,
+   "allow_cross_zone": true,
+   "facility_minimum": true,
+   "max_held": 18
+  },
+  "units": 30,
+  "options": 2,
+  "gates_ok": true,
+  "by_size": [
+   2,
+   6,
+   7,
+   12,
+   1,
+   2
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 50,
+   "need_days": 12,
+   "require_full_size": false,
+   "allow_cross_zone": false,
+   "facility_minimum": false,
+   "max_held": 18
+  },
+  "units": 14,
+  "options": 1,
+  "gates_ok": true,
+  "by_size": [
+   1,
+   3,
+   3,
+   5,
+   1,
+   1
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 50,
+   "need_days": 12,
+   "require_full_size": false,
+   "allow_cross_zone": false,
+   "facility_minimum": true,
+   "max_held": 18
+  },
+  "units": 15,
+  "options": 1,
+  "gates_ok": true,
+  "by_size": [
+   1,
+   3,
+   3,
+   6,
+   1,
+   1
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 50,
+   "need_days": 12,
+   "require_full_size": false,
+   "allow_cross_zone": true,
+   "facility_minimum": false,
+   "max_held": 18
+  },
+  "units": 27,
+  "options": 2,
+  "gates_ok": true,
+  "by_size": [
+   2,
+   6,
+   6,
+   10,
+   1,
+   2
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 50,
+   "need_days": 12,
+   "require_full_size": false,
+   "allow_cross_zone": true,
+   "facility_minimum": true,
+   "max_held": 18
+  },
+  "units": 30,
+  "options": 2,
+  "gates_ok": true,
+  "by_size": [
+   2,
+   6,
+   7,
+   12,
+   1,
+   2
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 50,
+   "need_days": 12,
+   "require_full_size": true,
+   "allow_cross_zone": false,
+   "facility_minimum": false,
+   "max_held": 18
+  },
+  "units": 14,
+  "options": 1,
+  "gates_ok": true,
+  "by_size": [
+   1,
+   3,
+   3,
+   5,
+   1,
+   1
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 50,
+   "need_days": 12,
+   "require_full_size": true,
+   "allow_cross_zone": false,
+   "facility_minimum": true,
+   "max_held": 18
+  },
+  "units": 15,
+  "options": 1,
+  "gates_ok": true,
+  "by_size": [
+   1,
+   3,
+   3,
+   6,
+   1,
+   1
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 50,
+   "need_days": 12,
+   "require_full_size": true,
+   "allow_cross_zone": true,
+   "facility_minimum": false,
+   "max_held": 18
+  },
+  "units": 27,
+  "options": 2,
+  "gates_ok": true,
+  "by_size": [
+   2,
+   6,
+   6,
+   10,
+   1,
+   2
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 50,
+   "need_days": 12,
    "require_full_size": true,
    "allow_cross_zone": true,
    "facility_minimum": true,
@@ -1326,6 +1662,174 @@
   "settings": {
    "pareto_pct": 80,
    "need_days": 7,
+   "require_full_size": true,
+   "allow_cross_zone": true,
+   "facility_minimum": true,
+   "max_held": 18
+  },
+  "units": 57,
+  "options": 4,
+  "gates_ok": true,
+  "by_size": [
+   4,
+   10,
+   12,
+   23,
+   4,
+   4
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 80,
+   "need_days": 12,
+   "require_full_size": false,
+   "allow_cross_zone": false,
+   "facility_minimum": false,
+   "max_held": 18
+  },
+  "units": 42,
+  "options": 3,
+  "gates_ok": true,
+  "by_size": [
+   3,
+   7,
+   8,
+   17,
+   4,
+   3
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 80,
+   "need_days": 12,
+   "require_full_size": false,
+   "allow_cross_zone": false,
+   "facility_minimum": true,
+   "max_held": 18
+  },
+  "units": 42,
+  "options": 3,
+  "gates_ok": true,
+  "by_size": [
+   3,
+   7,
+   8,
+   17,
+   4,
+   3
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 80,
+   "need_days": 12,
+   "require_full_size": false,
+   "allow_cross_zone": true,
+   "facility_minimum": false,
+   "max_held": 18
+  },
+  "units": 55,
+  "options": 4,
+  "gates_ok": true,
+  "by_size": [
+   4,
+   10,
+   11,
+   22,
+   4,
+   4
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 80,
+   "need_days": 12,
+   "require_full_size": false,
+   "allow_cross_zone": true,
+   "facility_minimum": true,
+   "max_held": 18
+  },
+  "units": 57,
+  "options": 4,
+  "gates_ok": true,
+  "by_size": [
+   4,
+   10,
+   12,
+   23,
+   4,
+   4
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 80,
+   "need_days": 12,
+   "require_full_size": true,
+   "allow_cross_zone": false,
+   "facility_minimum": false,
+   "max_held": 18
+  },
+  "units": 42,
+  "options": 3,
+  "gates_ok": true,
+  "by_size": [
+   3,
+   7,
+   8,
+   17,
+   4,
+   3
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 80,
+   "need_days": 12,
+   "require_full_size": true,
+   "allow_cross_zone": false,
+   "facility_minimum": true,
+   "max_held": 18
+  },
+  "units": 42,
+  "options": 3,
+  "gates_ok": true,
+  "by_size": [
+   3,
+   7,
+   8,
+   17,
+   4,
+   3
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 80,
+   "need_days": 12,
+   "require_full_size": true,
+   "allow_cross_zone": true,
+   "facility_minimum": false,
+   "max_held": 18
+  },
+  "units": 55,
+  "options": 4,
+  "gates_ok": true,
+  "by_size": [
+   4,
+   10,
+   11,
+   22,
+   4,
+   4
+  ]
+ },
+ {
+  "settings": {
+   "pareto_pct": 80,
+   "need_days": 12,
    "require_full_size": true,
    "allow_cross_zone": true,
    "facility_minimum": true,
