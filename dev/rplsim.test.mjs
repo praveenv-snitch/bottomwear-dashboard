@@ -37,11 +37,12 @@ for (const c of cases) {
     });
 }
 
-test('every rule only ever removes units', () => {
+test('pareto and full size only remove units; need days only adds above the ratio', () => {
     const base = { pareto_pct: 50, need_days: 7, require_full_size: true, max_held: 18 };
-    const rows = compareRules(data, base);
-    const cur = rows.find((r) => r.id === 'current').result.units;
-    for (const r of rows) assert.ok(r.result.units >= cur, r.id);
+    const rows = Object.fromEntries(compareRules(data, base).map((r) => [r.id, r.result.units]));
+    assert.ok(rows.no_pareto >= rows.current);
+    assert.ok(rows.no_full >= rows.current);
+    assert.ok(rows.no_need <= rows.current);
 });
 
 test('a simulation is fast enough to run on every toggle', () => {
