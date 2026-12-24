@@ -210,9 +210,8 @@ export const RUN_SETTINGS = [
         rpl: true,
     },
     {
-        key: 'need_days', label: 'Need days', type: 'select', fallback: '7', engines: ['RPL'],
-        options: [{ value: '7', label: '7 days' }, { value: '15', label: '15 days' },
-                  { value: '30', label: '30 days' }, { value: 'OFF', label: 'Off' }],
+        key: 'need_days', label: 'Need days', type: 'text', fallback: '7', engines: ['RPL'], placeholder: 'off',
+        // Whole days 1-60; blank = off (2026-12-24, was a 7/15/30 dropdown).
         help: 'Each size is filled to max(its share of this many days of L30 sales, its depth-ratio units) '
             + 'less what the store holds, then the 3/6 size cap and the depth cap. Never below the ratio.',
         rpl: true,
