@@ -2597,3 +2597,15 @@ body.v2-body,
 .cfg-sim-table td:not(:first-child), .cfg-sim-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .cfg-sim-current td { font-weight: 600; background: #f5f3ff; }
 .cfg-sim-up { color: var(--al-amber, #b45309); }
+/* Simulator (collapsible). */
+.cfg-sim-summary { display: flex; align-items: center; gap: 0.8rem; cursor: pointer; list-style: none; }
+.cfg-sim-summary::-webkit-details-marker { display: none; }
+.cfg-sim-summary::before { content: '▸'; color: var(--al-p1, #4c3fc7); font-size: 0.8rem; }
+details[open] > .cfg-sim-summary::before { content: '▾'; }
+.cfg-sim-summary .cfg-zone-title { margin: 0; }
+.cfg-sim-headline { flex: 1; font-size: 0.85rem; color: #475569; font-variant-numeric: tabular-nums; }
+.cfg-sim-block { margin-top: 0.7rem; }
+.cfg-sim-block-title { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; color: #64748b; text-transform: uppercase; margin-bottom: 0.3rem; }
+.cfg-sim-grid { display: flex; gap: 1.2rem; flex-wrap: wrap; }
+.cfg-sim-grid > .cfg-sim-block { flex: 1 1 18rem; }
+.cfg-sim-total td { font-weight: 600; border-top: 1px solid var(--border-subtle, #e2e8f0); }
