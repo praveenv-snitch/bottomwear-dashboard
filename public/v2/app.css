@@ -2584,3 +2584,16 @@ body.v2-body,
 .trend-signal.is-ok { border-left-color: #16a34a; } .trend-signal.is-warn { border-left-color: #d97706; } .trend-signal.is-slow { border-left-color: #64748b; }
 .trend-signal__label { font-size: .68rem; text-transform: uppercase; letter-spacing: .04em; color: #64748b; }
 .trend-signal__value { font-size: .95rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* RPL estimate panel (Run config, RPL). Same zone, card and table language as the rest of the page. */
+.cfg-zone-sim { border-top-color: var(--al-p1, #4c3fc7); }
+.cfg-sim-kpis { display: flex; gap: 0.6rem; flex-wrap: wrap; margin: 0.4rem 0 0.5rem; }
+.cfg-sim-kpis .kpi2 { flex: 1 1 8rem; }
+.cfg-sim-sizes { display: flex; gap: 0.7rem; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+.cfg-sim-size { display: inline-flex; flex-direction: column; align-items: center; font-size: 0.85rem; }
+.cfg-sim-size b { font-size: 0.62rem; color: #94a3b8; letter-spacing: 0.04em; }
+.cfg-sim-removed { margin: 0 0 0.45rem; }
+.cfg-sim-table { max-width: 40rem; margin-bottom: 0.4rem; }
+.cfg-sim-table td:not(:first-child), .cfg-sim-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.cfg-sim-current td { font-weight: 600; background: #f5f3ff; }
+.cfg-sim-up { color: var(--al-amber, #b45309); }
