@@ -213,8 +213,8 @@ export const RUN_SETTINGS = [
         key: 'need_days', label: 'Need days', type: 'select', fallback: '7', engines: ['RPL'],
         options: [{ value: '7', label: '7 days' }, { value: '15', label: '15 days' },
                   { value: '30', label: '30 days' }, { value: 'OFF', label: 'Off' }],
-        help: 'Units per size never exceed this many days of the style\'s L30 rate of sale '
-            + '(L30 / 30 x days, split by the size curve) less what the store holds.',
+        help: 'Each size is filled to max(its share of this many days of L30 sales, its depth-ratio units) '
+            + 'less what the store holds, then the 3/6 size cap and the depth cap. Never below the ratio.',
         rpl: true,
     },
     {
