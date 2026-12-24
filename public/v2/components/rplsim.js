@@ -70,16 +70,18 @@ export function topupCurve(held, avail, targets, windowIdx, depth, opts, data) {
         const window = data._windowIdx[wi];
         const inW = data._inWindow[wi];
         let send = target.map((t, i) => (inW[i] ? Math.max(t - held[i], 0) : 0));
-        if (cap) send = send.map((s, i) => Math.min(s, cap[i]));
-        let needCut = 0;
+        // Each size to max(need, depth-ratio units): the ratio is the floor (engine 2026-12-24).
+        let needAdd = 0;
         if (opts.needTotal !== null) {
             const ns = needBySize(target, opts.needTotal);
             send = send.map((s, i) => {
-                const keep = Math.min(s, Math.max(ns[i] - held[i], 0));
-                needCut += s - keep;
-                return keep;
+                if (!inW[i]) return s;
+                const goal = Math.max(Math.max(target[i], ns[i]) - held[i], 0);
+                needAdd += goal - s;
+                return goal;
             });
         }
+        if (cap) send = send.map((s, i) => Math.min(s, cap[i]));
         send = capToDepth(held, send, window, depth, data._trimRank).send;
         const total = send.reduce((a, b) => a + b, 0);
         if (total === 0) continue;
@@ -100,7 +102,7 @@ export function topupCurve(held, avail, targets, windowIdx, depth, opts, data) {
             opts.fullSizeRejects.add(opts.row);
             continue;
         }
-        return { send, needCut, window: wi };
+        return { send, needAdd, window: wi };
     }
     return null;
 }
@@ -199,7 +201,7 @@ export function simulate(raw, settings) {
                     }
                 }
             }
-            committed.push({ r, b, sku, fit, slot: c.slot[r], held, send: curve.send, needCut: curve.needCut,
+            committed.push({ r, b, sku, fit, slot: c.slot[r], held, send: curve.send, needAdd: curve.needAdd,
                              lines, window: curve.window });
             fullSizeRejects.delete(r);
             break;
@@ -212,12 +214,12 @@ export function simulate(raw, settings) {
     const stores = new Set();
     const perStore = new Map();
     let units = 0;
-    let needCut = 0;
+    let needAdd = 0;
     for (const o of committed) {
         o.send.forEach((q, i) => { bySize[i] += q; });
         const t = o.send.reduce((a, b) => a + b, 0);
         units += t;
-        needCut += o.needCut;
+        needAdd += o.needAdd;
         stores.add(o.b);
         const ps = perStore.get(o.b) || { options: 0, units: 0 };
         ps.options += 1;
@@ -227,7 +229,7 @@ export function simulate(raw, settings) {
     return {
         units, options: committed.length, stores: stores.size, bySize,
         candidates: counts.trigger, paretoOut: counts.pareto_out,
-        notFullSize: fullSizeRejects.size, needCapUnits: needCut,
+        notFullSize: fullSizeRejects.size, needAddedUnits: needAdd,
         wmsDroppedOptions: post.wmsDropped, facilityRemovedUnits: post.trimmed, facilityToppedUpUnits: post.toppedUp,
         perStore,
     };
@@ -239,7 +241,7 @@ export function compareRules(data, settings) {
     return [
         { id: 'current', label: 'Current settings', result: simulate(data, settings) },
         { id: 'no_pareto', label: 'Without pareto', result: simulate(data, { ...settings, pareto_pct: null }) },
-        { id: 'no_need', label: 'Without need cap', result: simulate(data, { ...settings, need_days: null }) },
+        { id: 'no_need', label: 'Without need days', result: simulate(data, { ...settings, need_days: null }) },
         { id: 'no_full', label: 'Without full-size check',
           result: simulate(data, { ...settings, require_full_size: false }) },
         { id: 'none', label: 'None of the three', result: simulate(data, { ...settings, ...off }) },
